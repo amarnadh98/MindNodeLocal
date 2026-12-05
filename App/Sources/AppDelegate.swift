@@ -231,6 +231,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         #selector(DocumentWindowController.detachAction(_:)),
                         "d", modifiers: [.command, .shift]),
                     .separator(),
+                    // F-EDT-11 (SPEC §6.1 Move, SPEC §9): Balance Map
+                    // (⌥⌘B), Sort Children (⌃⌥⌘A and its variants),
+                    // Reset Position (⌃⌘R) and the Pin Side radios —
+                    // one MapStore command per action (a multi-selection
+                    // is one grouped step).
+                    item(
+                        "Balance Map",
+                        #selector(DocumentWindowController.balanceMapAction(_:)),
+                        "b", modifiers: [.command, .option]),
+                    item(
+                        "Reset Position",
+                        #selector(DocumentWindowController.resetPositionAction(_:)),
+                        "r", modifiers: [.control, .command]),
+                    sortChildrenMenuItem(),
+                    pinSideMenuItem(),
                 ]))
         mainMenu.addItem(insertMenuItem())
         mainMenu.addItem(
@@ -537,6 +552,54 @@ extension AppDelegate {
             item("Page Setup…", #selector(NSDocument.runPageLayout(_:)), ""),
             .separator(),
         ]
+    }
+
+    /// F-EDT-11's Sort Children submenu: the canonical ⌃⌥⌘A is on
+    /// alphabetical (SPEC §6.1 Move); the task-state and tag variants
+    /// are reachable here without their own keys. The item tags are the
+    /// `ChildSortKey` order the action reads.
+    private func sortChildrenMenuItem() -> NSMenuItem {
+        let submenu = NSMenu(title: "Sort Children")
+        submenu.addItem(
+            item(
+                "Alphabetically",
+                #selector(DocumentWindowController.sortChildrenAction(_:)),
+                "a", modifiers: [.command, .control, .option], tag: 0))
+        submenu.addItem(
+            item(
+                "by Task State",
+                #selector(DocumentWindowController.sortChildrenAction(_:)), "", tag: 1))
+        submenu.addItem(
+            item(
+                "by Tag",
+                #selector(DocumentWindowController.sortChildrenAction(_:)), "", tag: 2))
+        let menuItem = NSMenuItem()
+        menuItem.title = "Sort Children"
+        menuItem.submenu = submenu
+        return menuItem
+    }
+
+    /// F-EDT-11's Pin Side radios: the item tags are left / right /
+    /// automatic, the same order `pinSideAction` reads. Validation puts
+    /// the checkmark on the selection's shared side.
+    private func pinSideMenuItem() -> NSMenuItem {
+        let submenu = NSMenu(title: "Pin Side")
+        submenu.addItem(
+            item(
+                "Left",
+                #selector(DocumentWindowController.pinSideAction(_:)), "", tag: 0))
+        submenu.addItem(
+            item(
+                "Right",
+                #selector(DocumentWindowController.pinSideAction(_:)), "", tag: 1))
+        submenu.addItem(
+            item(
+                "Automatic",
+                #selector(DocumentWindowController.pinSideAction(_:)), "", tag: 2))
+        let menuItem = NSMenuItem()
+        menuItem.title = "Pin Side"
+        menuItem.submenu = submenu
+        return menuItem
     }
 
     private func shapeMenuName(_ shape: NodeShape) -> String {

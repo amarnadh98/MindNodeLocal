@@ -269,6 +269,60 @@ extension MapCommand {
             }
             model.nodes[id]?.offset = offset
 
+        case .balanceRoots(let roots):
+            // All-or-nothing: every root must exist before any side moves.
+            for rootID in roots where model.nodes[rootID] == nil {
+                throw ArborError.commandFailure("missing root \(rootID)")
+            }
+            var extents: [String: Int] = [:]
+            for rootID in roots {
+                let children = model.nodes[rootID]?.children ?? []
+                var leftTotal = 0
+                var rightTotal = 0
+                var free: [String] = []
+                for childID in children {
+                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
+                    switch model.nodes[childID]?.side {
+                    case .left: leftTotal += extent
+                    case .right: rightTotal += extent
+                    case nil: free.append(childID)
+                    }
+                }
+                for childID in free {
+                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
+                    if leftTotal <= rightTotal {
+                        model.nodes[childID]?.side = .left
+                        leftTotal += extent
+                    } else {
+                        model.nodes[childID]?.side = .right
+                        rightTotal += extent
+                    }
+                }
+            }
+
+        case .sortChildren(let parent, let order):
+            guard let node = model.nodes[parent] else {
+                throw ArborError.commandFailure("missing node \(parent)")
+            }
+            // A reorder must be a permutation of the current children:
+            // equal counts plus equal sets rules out duplicates and
+            // missing/foreign ids.
+            guard order.count == node.children.count,
+                Set(order) == Set(node.children)
+            else {
+                throw ArborError.commandFailure(
+                    "sort order is not a permutation of \(parent)'s children")
+            }
+            model.nodes[parent]?.children = order
+
+        case .resetOffsets(let ids):
+            for id in ids where model.nodes[id] == nil {
+                throw ArborError.commandFailure("missing node \(id)")
+            }
+            for id in ids {
+                model.nodes[id]?.offset = nil
+            }
+
         case .setConnections(let connections):
             model.connections = connections
 
@@ -587,6 +641,29 @@ extension MapCommand {
     }
 
     // swiftlint:enable cyclomatic_complexity function_body_length
+
+    /// A subtree's vertical extent measured in leaf rows — the pure
+    /// `MapCore` proxy for SPEC §9's "subtree extent" (MapCore cannot
+    /// measure text; a row per leaf matches the tidy tree's stacked
+    /// height). Memoized across one balance application.
+    static func subtreeRowExtent(
+        _ id: String, in model: MapModel, memo: inout [String: Int]
+    ) -> Int {
+        if let cached = memo[id] { return cached }
+        guard let node = model.nodes[id] else { return 1 }
+        let extent: Int
+        if node.children.isEmpty {
+            extent = 1
+        } else {
+            extent = max(
+                1,
+                node.children.reduce(0) { total, childID in
+                    total + subtreeRowExtent(childID, in: model, memo: &memo)
+                })
+        }
+        memo[id] = extent
+        return extent
+    }
 
     func descendants(of ids: [String], in model: MapModel) -> [String] {
         var result: [String] = []

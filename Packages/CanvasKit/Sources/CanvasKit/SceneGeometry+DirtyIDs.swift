@@ -51,6 +51,19 @@ extension SceneGeometry {
             return Set(ids)
         case .insertSubtrees(_, let anchors):
             return anchorDirtyIDs(anchors)
+        case .balanceRoots(let roots):
+            // A side pin repartitions the whole root: dirty the root and
+            // every root child so the incremental walk re-resolves the
+            // partition; descendants carry over through the cache.
+            var ids = Set(roots)
+            for rootID in roots {
+                ids.formUnion(model.nodes[rootID]?.children ?? [])
+            }
+            return ids
+        case .sortChildren(let parent, _):
+            // The child list is a layout input of the parent itself;
+            // the children keep their own placements.
+            return [parent]
         case .group(_, let commands):
             return groupDirtyIDs(commands, in: model)
         case .setStyle, .resetStyle, .setTheme, .setThemeSelection, .setThemeOverrides,
@@ -59,8 +72,8 @@ extension SceneGeometry {
             // this dispatcher stays under the lint budget; the mapping
             // itself lives one function down.
             return styleCommandDirtyIDs(command, in: model)
-        case .setOffset, .setConnections, .setBoundaries, .setSummaries, .recolorBranches,
-            .setPresentations, .setAIPolicy, .setTitle,
+        case .setOffset, .resetOffsets, .setConnections, .setBoundaries, .setSummaries,
+            .recolorBranches, .setPresentations, .setAIPolicy, .setTitle,
             // F-REL-1/2/3: the fine-grained relation edits are post-layout
             // overlays — `RelationGeometry.build` recomputes them from the
             // placed frames on every scene build, so no node's layout
