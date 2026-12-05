@@ -13,17 +13,24 @@ public struct PackageContents: Sendable {
     /// (SPEC §8.1). Opaque here — MapStudy owns the codec — and never
     /// fatal to read: a truncated tail is the log's normal failure mode.
     public let studyLogData: Data?
+    /// Raw bytes of `sync/reminders.json` when the package has one
+    /// (F-TSK-4, ADR-0048). Opaque here — the app's Reminders module owns
+    /// the codec — and never fatal to read: an unreadable sidecar reads
+    /// as "sync not configured".
+    public let remindersSyncData: Data?
 
     init(
         model: MapModel,
         meta: PackageMeta,
         validationErrors: [ValidationError],
-        studyLogData: Data? = nil
+        studyLogData: Data? = nil,
+        remindersSyncData: Data? = nil
     ) {
         self.model = model
         self.meta = meta
         self.validationErrors = validationErrors
         self.studyLogData = studyLogData
+        self.remindersSyncData = remindersSyncData
     }
 }
 
@@ -38,6 +45,11 @@ public enum ArborPackage {
     /// (SPEC §8.1). MapStudy owns its codec; the package layer only
     /// moves the bytes.
     public static let studyLogEntryName = "reviews.jsonl"
+    /// The Reminders sync sidecar (F-TSK-4, ADR-0048): a sibling of
+    /// `study/`, outside `map.json` so sync bookkeeping never changes the
+    /// document schema.
+    public static let syncEntryName = "sync"
+    public static let remindersSyncEntryName = "reminders.json"
 
     /// Builds a complete package wrapper from scratch (new documents,
     /// importers). Regular saves should reuse the wrapper from the last read
@@ -108,7 +120,8 @@ public enum ArborPackage {
             model: model,
             meta: meta,
             validationErrors: MapValidator.validate(model),
-            studyLogData: studyLogData(from: root)
+            studyLogData: studyLogData(from: root),
+            remindersSyncData: remindersSyncData(from: root)
         )
     }
 
@@ -141,7 +154,8 @@ public enum ArborPackage {
             model: model,
             meta: meta,
             validationErrors: MapValidator.validate(model),
-            studyLogData: studyLogData(from: root)
+            studyLogData: studyLogData(from: root),
+            remindersSyncData: remindersSyncData(from: root)
         )
     }
 
@@ -225,6 +239,32 @@ public enum ArborPackage {
         guard let study = entry(root, named: studyEntryName), study.isDirectory else { return nil }
         guard let log = entry(study, named: studyLogEntryName), log.isRegularFile else { return nil }
         return log.regularFileContents
+    }
+
+    /// Replaces `sync/reminders.json` inside an existing package wrapper,
+    /// creating the `sync` directory when missing. A nil `data` removes
+    /// the file (the directory stays). The rest of the package is
+    /// untouched — the same reuse contract as `setStudyLog`.
+    public static func setRemindersSyncData(_ data: Data?, in root: FileWrapper) {
+        ensureDirectory(root, named: syncEntryName)
+        guard let sync = entry(root, named: syncEntryName), sync.isDirectory else { return }
+        if let existing = entry(sync, named: remindersSyncEntryName) {
+            sync.removeFileWrapper(existing)
+        }
+        guard let data else { return }
+        let file = FileWrapper(regularFileWithContents: data)
+        file.preferredFilename = remindersSyncEntryName
+        sync.addFileWrapper(file)
+    }
+
+    /// The raw bytes of `sync/reminders.json`, or nil when the package
+    /// has no sidecar. Never throws: an unreadable sidecar reads as
+    /// "sync not configured".
+    private static func remindersSyncData(from root: FileWrapper) -> Data? {
+        guard let sync = entry(root, named: syncEntryName), sync.isDirectory else { return nil }
+        guard let file = entry(sync, named: remindersSyncEntryName), file.isRegularFile
+        else { return nil }
+        return file.regularFileContents
     }
 
     private static func replaceEntry(_ root: FileWrapper, name: String, contents: Data) {

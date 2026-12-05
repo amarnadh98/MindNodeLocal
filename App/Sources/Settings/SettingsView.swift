@@ -68,6 +68,9 @@ struct SettingsView: View {
     /// Settings ▸ AI (F-AI-1): the AI slice's own pane, hosted as a tab.
     @StateObject private var aiModel = AISettingsModel()
     @StateObject private var integrationsModel = IntegrationsModel()
+    /// F-TSK-4: Settings ▸ Integrations reports Reminders permission and
+    /// opens the front document's opt-in sheet.
+    @StateObject private var remindersModel = RemindersIntegrationModel()
     @State private var automaticUpdateChecks = AppUpdater.shared.automaticallyChecks
     /// F-STY-6/5: the themes the pickers offer (built-ins + user
     /// themes), re-read when the tab appears so an import shows up.
@@ -88,7 +91,10 @@ struct SettingsView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .frame(minWidth: 620, minHeight: 460)
-        .onAppear { reloadThemes() }
+        .onAppear {
+            reloadThemes()
+            remindersModel.refresh()
+        }
         .onChange(of: smartTyping) { applyEditorTypingPreferences() }
         .onChange(of: spellCheck) { applyEditorTypingPreferences() }
         .onChange(of: showsMinimap) { applyMinimapPreference(showsMinimap) }
@@ -112,8 +118,9 @@ struct SettingsView: View {
         if tab == .ai {
             AISettingsView().environmentObject(aiModel)
         } else if tab == .integrations {
-            // F-INT-4/6: the MCP toggle, client config and Services inbox.
-            IntegrationsView(model: integrationsModel)
+            // F-INT-4/6: the MCP toggle, client config and Services inbox;
+            // F-TSK-4: the Apple Reminders status row.
+            IntegrationsView(model: integrationsModel, reminders: remindersModel)
         } else {
             Form { rows(for: tab) }
                 .formStyle(.grouped)
@@ -158,9 +165,9 @@ struct SettingsView: View {
         case .ai:
             EmptyView()  // Hosted by `tabContent(_:)`.
         case .integrations:
-            // Hosted by `tabContent` (IntegrationsView); Reminders sync
-            // is still to come.
-            unavailable("Reminders", note: "Planned in a later milestone.")
+            // Hosted by `tabContent` (IntegrationsView); the Reminders
+            // row there is live (F-TSK-4).
+            EmptyView()
         case .updates:
             // SPEC §12/§13 (ADR-0021): off by default; Sparkle reads the
             // same defaults key.

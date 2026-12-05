@@ -29,6 +29,27 @@ final class MapDocument: NSDocument {
     /// the user's undo stack (ADR-0015).
     private(set) var reviewLog: [ReviewLog] = []
 
+    /// F-TSK-4: the Reminders sync bookkeeping (`sync/reminders.json`
+    /// inside the package, ADR-0048). It holds the chosen list, the
+    /// Inbox node, per-node sync timestamps and tombstones — document
+    /// metadata, not the model, so `map.json` and its schema are
+    /// untouched. Changing it marks the document edited so autosave
+    /// persists it.
+    private var remindersSyncStateStorage: RemindersSyncState?
+
+    var remindersSyncState: RemindersSyncState? {
+        get { remindersSyncStateStorage }
+        set {
+            guard newValue != remindersSyncStateStorage else { return }
+            remindersSyncStateStorage = newValue
+            updateChangeCount(.changeDone)
+        }
+    }
+
+    /// The document's Reminders coordinator (F-TSK-4). Created lazily:
+    /// a document that never opts in never touches EventKit.
+    lazy var remindersSync = RemindersSyncCoordinator(document: self)
+
     /// The FSRS scheduler at the document's desired retention
     /// (`studySettings`, default 0.9 per F-STD-3).
     var studyScheduler: FSRSScheduler {
@@ -156,6 +177,9 @@ final class MapDocument: NSDocument {
             // tail is the log's normal interrupted-append failure and is
             // tolerated by the codec.
             reviewLog = Self.decodeReviewLog(contents.studyLogData)
+            // F-TSK-4: the Reminders sidecar rides in the package; a
+            // missing or unreadable one reads as "never opted in".
+            remindersSyncStateStorage = RemindersSyncCodec.decode(contents.remindersSyncData)
             isReadOnlyFormat = newerFormat
             store.replaceModel(loaded)
             store.isReadOnly = newerFormat
@@ -219,6 +243,11 @@ final class MapDocument: NSDocument {
         }
         if !reviewLog.isEmpty, let encoded = try? ReviewLogCodec.encode(reviewLog) {
             ArborPackage.setStudyLog(Data(encoded.utf8), in: root)
+        }
+        // F-TSK-4: the Reminders sidecar (ADR-0048). Absent until the
+        // user opts a document in, so non-syncing packages are unchanged.
+        if let encoded = RemindersSyncCodec.encode(remindersSyncState) {
+            ArborPackage.setRemindersSyncData(encoded, in: root)
         }
         packageWrapper = root
         meta = updated
@@ -388,6 +417,7 @@ final class MapDocument: NSDocument {
         store.onChange = { [weak self] origin in
             self?.storeDidChange(origin)
         }
+        remindersSync.start()
     }
 
     // MARK: printing (F-INT-9)
@@ -417,6 +447,8 @@ final class MapDocument: NSDocument {
         for case let controller as DocumentWindowController in windowControllers {
             controller.modelDidChange(origin: origin)
         }
+        // F-TSK-4: task edits trigger a debounced Reminders pass.
+        remindersSync.modelDidChange()
     }
 
     // MARK: study grading (F-STD-3, ADR-0015)

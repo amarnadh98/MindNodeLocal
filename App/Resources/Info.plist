@@ -152,6 +152,8 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Arbor syncs the tasks of the document you choose with an Apple Reminders list. Nothing is read until you turn sync on.</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

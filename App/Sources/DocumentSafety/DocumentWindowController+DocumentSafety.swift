@@ -89,6 +89,9 @@ extension DocumentWindowController {
             // `setTheme` command.
             #selector(editThemeAction(_:)), #selector(setAppearanceAction(_:)),
             #selector(setDocumentThemeAction(_:)),
+            // F-TSK-4: both the opt-in sheet (it can create the Inbox
+            // node) and a manual pass mutate the model.
+            #selector(remindersSyncAction(_:)), #selector(remindersSyncNowAction(_:)),
             #selector(NSText.cut(_:)), #selector(NSText.paste(_:)):
             return false
         default:

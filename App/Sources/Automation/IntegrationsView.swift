@@ -65,9 +65,11 @@ final class IntegrationsModel: ObservableObject {
 
 struct IntegrationsView: View {
     @ObservedObject var model: IntegrationsModel
+    @ObservedObject var reminders: RemindersIntegrationModel
 
     var body: some View {
         Form {
+            RemindersIntegrationView(model: reminders)
             Section("Local MCP server") {
                 HStack {
                     Toggle("Allow MCP edits", isOn: $model.allowEdits)

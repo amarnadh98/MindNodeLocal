@@ -623,6 +623,18 @@ extension AppDelegate {
                 "Task Details…",
                 #selector(DocumentWindowController.taskDetailsAction(_:)),
                 ""),
+            .separator(),
+            // F-TSK-4 (channel 2): the per-document Reminders opt-in
+            // sheet, and a manual pass once it is on.
+            item(
+                "Sync Tasks with Reminders…",
+                #selector(DocumentWindowController.remindersSyncAction(_:)),
+                ""),
+            item(
+                "Sync Now with Reminders",
+                #selector(DocumentWindowController.remindersSyncNowAction(_:)),
+                ""),
+            .separator(),
             item(
                 "Tags…",
                 #selector(DocumentWindowController.tagsAction(_:)),

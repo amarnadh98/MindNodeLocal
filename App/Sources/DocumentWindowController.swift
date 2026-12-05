@@ -218,6 +218,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         setupAccessibility()
         // M3: notes/links/tasks/tags closures (DocumentWindowController+Content).
         setupContent()
+        // F-TSK-4: the Reminders menu hooks and the editing guard.
+        setupReminders()
         // F-TSK-3: midnight/clock-change/wake rebuild the due chips.
         observeDayBoundaryChanges()
         // F-REL: connection interactions and the relation accessibility
@@ -572,6 +574,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         saveViewStateNow()
         contextualBar.dismiss()
         closeNoteSurfaces()
+        // F-TSK-4: stop the debounce and the EventKit observer with the
+        // last window; the document's mapping stays in the package.
+        (document as? MapDocument)?.remindersSync.stop()
     }
 
     /// Reopen restore: the stored camera and selection come back as they
