@@ -342,6 +342,10 @@ extension DocumentWindowController {
                 ((UserDefaults.standard.object(forKey: Self.showsTagPillsDefaultsKey) as? Bool) ?? true)
                 ? .on : .off
             return true
+        case #selector(toggleOutlineOptionAction(_:)):
+            guard let option = OutlinePreferences.Option(rawValue: menuItem.tag) else { return false }
+            menuItem.state = OutlinePreferences.isOn(option) ? .on : .off
+            return true
         case #selector(highlightTasksAction(_:)):
             menuItem.state = canvas.highlight == .tasks ? .on : .off
             return true

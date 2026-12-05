@@ -26,6 +26,18 @@ extension DocumentWindowController {
         outlineController.onSelectionChange = { [weak self] ids in
             self?.outlineSelectionDidChange(ids)
         }
+        // F-OUT-5: the due chip and image thumbnail reuse the document's
+        // clock and the shared media store (the same decode the canvas
+        // draws from).
+        outlineController.nowProvider = { [weak self] in
+            self?.currentDate() ?? Date()
+        }
+        outlineController.thumbnailProvider = { [weak self] asset in
+            guard let self, let document = self.document as? MapDocument else { return nil }
+            return self.mediaCoordinator.assetStore.thumbnail(named: asset) {
+                document.assetData(asset)
+            }
+        }
 
         documentSplitView.isVertical = true
         documentSplitView.dividerStyle = .thin
@@ -71,6 +83,22 @@ extension DocumentWindowController {
 
     @objc func showSideBySideViewAction(_ sender: Any?) {
         applyViewMode(.sideBySide)
+    }
+
+    // MARK: F-OUT-5 options (View ▸ Outline Options)
+
+    /// Toggles one persisted outline option and refreshes every open
+    /// document's outline (the preference is app-level, like the
+    /// inspector's visibility).
+    @objc func toggleOutlineOptionAction(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem,
+            let option = OutlinePreferences.Option(rawValue: item.tag)
+        else { return }
+        OutlinePreferences.toggle(option)
+        for window in NSApp.windows {
+            (window.windowController as? DocumentWindowController)?
+                .outlineController.reloadOptions()
+        }
     }
 
     // MARK: selection sync (F-OUT-1: both live, both directions)

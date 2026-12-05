@@ -24,28 +24,24 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         _ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?
     ) -> Int {
         guard let controller else { return 0 }
-        guard let parentID = item as? String else { return model?.roots.count ?? 0 }
+        guard let parentID = item as? String else { return controller.rootIDs().count }
         guard let parent = model?.nodes[parentID] else { return 0 }
         // Folded children are simply absent from the outline: the
         // datasource only ever reports them for an expanded (unfolded)
-        // row, mirroring `node.folded` as the single truth.
-        return parent.folded ? 0 : displayedChildren(of: parentID, in: controller).count
+        // row, mirroring `node.folded` as the single truth. The F-OUT-5
+        // open-tasks filter narrows that same displayed list.
+        return parent.folded ? 0 : controller.displayedChildren(of: parentID).count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         guard let controller else { return "" }
-        guard let parentID = item as? String else { return model?.roots[index] ?? "" }
-        return displayedChildren(of: parentID, in: controller)[index]
+        guard let parentID = item as? String else { return controller.rootIDs()[index] }
+        return controller.displayedChildren(of: parentID)[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        guard let id = item as? String else { return false }
-        return !(model?.nodes[id]?.children.isEmpty ?? true)
-    }
-
-    private func displayedChildren(of parentID: String, in controller: OutlineViewController) -> [String] {
-        guard let model else { return [] }
-        return OutlineModel.displayedChildren(of: parentID, in: model, sideOf: controller.sideOf)
+        guard let controller, let id = item as? String else { return false }
+        return controller.hasDisplayedChildren(id)
     }
 
     // MARK: row views (F-OUT-2)
@@ -53,14 +49,25 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
     func outlineView(
         _ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any
     ) -> NSView? {
-        guard let id = item as? String, let node = model?.nodes[id] else { return nil }
+        guard let controller, let id = item as? String,
+            let content = controller.content(for: id)
+        else { return nil }
         let cell =
             (outlineView.makeView(withIdentifier: OutlineRowCellView.cellIdentifier, owner: self)
                 as? OutlineRowCellView)
             ?? OutlineRowCellView(frame: .zero)
         cell.identifier = OutlineRowCellView.cellIdentifier
-        cell.configure(node: node)
+        cell.configure(content: content, controller: controller)
         return cell
+    }
+
+    /// Variable heights (F-OUT-5): the controller's memo answers; it
+    /// only re-measures a row whose content changed.
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        guard let controller, let id = item as? String else {
+            return OutlineViewController.rowHeight
+        }
+        return controller.height(ofRow: id)
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -130,12 +137,13 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         // A gap: the row above it owns the "sibling below" landing.
         if let parentID = item as? String {
             guard let parent = model?.nodes[parentID], !parent.folded, index > 0 else { return [] }
-            let children = displayedChildren(of: parentID, in: controller)
+            let children = controller.displayedChildren(of: parentID)
             guard children.indices.contains(index - 1) else { return [] }
             return dropIsPossible(dragged: dragged, target: children[index - 1]) ? .move : []
         }
         // A gap among the root sections.
-        guard index > 0, let roots = model?.roots, roots.indices.contains(index - 1) else { return [] }
+        let roots = controller.rootIDs()
+        guard index > 0, roots.indices.contains(index - 1) else { return [] }
         return dropIsPossible(dragged: dragged, target: roots[index - 1]) ? .move : []
     }
 
@@ -184,12 +192,12 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
             target = item as? String
         } else if let parentID = item as? String {
             asChild = false
-            let children = displayedChildren(of: parentID, in: controller)
+            let children = controller.displayedChildren(of: parentID)
             guard children.indices.contains(index - 1) else { return false }
             target = children[index - 1]
         } else {
             asChild = false
-            let roots = model.roots
+            let roots = controller.rootIDs()
             guard roots.indices.contains(index - 1) else { return false }
             target = roots[index - 1]
         }
@@ -264,7 +272,7 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         if let parentID = item as? String {
             guard let parent = model.nodes[parentID], !parent.folded else { return nil }
             if index <= 0 { return (parentID, 0, nil) }
-            let children = displayedChildren(of: parentID, in: controller)
+            let children = controller.displayedChildren(of: parentID)
             guard children.indices.contains(index - 1),
                 let row = OutlineCommands.insertIndex(
                     below: children[index - 1], in: model, sideOf: controller.sideOf)
@@ -272,9 +280,10 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
             return (row.parent, row.index, nil)
         }
         if index <= 0 { return (nil, 0, nil) }
-        guard let roots = model.roots.indices.contains(index - 1) ? model.roots[index - 1] : nil,
+        let roots = controller.rootIDs()
+        guard roots.indices.contains(index - 1),
             let row = OutlineCommands.insertIndex(
-                below: roots, in: model, sideOf: controller.sideOf)
+                below: roots[index - 1], in: model, sideOf: controller.sideOf)
         else { return nil }
         return (row.parent, row.index, nil)
     }
