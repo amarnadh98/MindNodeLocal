@@ -80,6 +80,47 @@ struct ExternalDropTests {
         #expect(dropped.title == nil)
     }
 
+    @Test func onlyWebMailAndFileSchemesBecomeLinkNodes() throws {
+        for url in [
+            "https://example.com/page",
+            "http://example.com/page",
+            "mailto:hi@example.com",
+            "file:///tmp/notes.md",
+        ] {
+            let pasteboard = makePasteboard { $0.setString(url, forType: .string) }
+            #expect(CanvasDropClassifier.url(from: pasteboard)?.url == url)
+        }
+
+        // Any other scheme is outline text, not a link (ADR-0042).
+        let todo = makePasteboard { $0.setString("todo:call", forType: .string) }
+        #expect(CanvasDropClassifier.url(from: todo) == nil)
+        let text = try #require(CanvasDropClassifier.text(from: todo))
+        #expect(text.text == "todo:call")
+        #expect(text.format == .auto)
+
+        let declared = makePasteboard { $0.setString("todo:call", forType: .URL) }
+        #expect(CanvasDropClassifier.url(from: declared) == nil)
+    }
+
+    @Test func hoverValidationReadsOnlyDeclaredTypes() {
+        let provider = CountingStringProvider()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("arbor-drop-test-\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.string])
+        pasteboard.writeObjects([item])
+        provider.requested = false
+
+        #expect(CanvasDropClassifier.declares(CanvasView.dropTypes, on: pasteboard))
+        #expect(provider.requested == false)
+    }
+
+    @Test func ignoresDragsFromTheCanvasOwnTextEditors() {
+        #expect(CanvasView.isInternalDragSource(FakeEditorView()))
+        #expect(CanvasView.isInternalDragSource(nil) == false)
+        #expect(CanvasView.isInternalDragSource(NSView()) == false)
+    }
+
     @Test func markdownFileURLsAreReadAsText() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("arbor-drop-\(UUID().uuidString).md")
@@ -132,13 +173,25 @@ struct ExternalDropTests {
 
     @Test func routesTextAndURLDropsToTheHostClosures() throws {
         let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        var textDrop: (String, CanvasDropTextFormat, String?, CGPoint)?
-        var urlDrop: (String, String?, String?, CGPoint)?
+        var droppedText: String?
+        var droppedFormat: CanvasDropTextFormat?
+        var droppedTextTarget: String?
+        var droppedTextPoint: CGPoint?
+        var droppedURL: String?
+        var droppedTitle: String?
+        var droppedURLTarget: String?
+        var droppedURLPoint: CGPoint?
         view.onDropText = { text, format, nodeID, point in
-            textDrop = (text, format, nodeID, point)
+            droppedText = text
+            droppedFormat = format
+            droppedTextTarget = nodeID
+            droppedTextPoint = point
         }
         view.onDropURL = { url, title, nodeID, point in
-            urlDrop = (url, title, nodeID, point)
+            droppedURL = url
+            droppedTitle = title
+            droppedURLTarget = nodeID
+            droppedURLPoint = point
         }
 
         let textBoard = makePasteboard {
@@ -146,20 +199,63 @@ struct ExternalDropTests {
         }
         let point = CGPoint(x: 12, y: 34)
         #expect(view.performDrop(textBoard, targetID: "root", modelPoint: point))
-        #expect(textDrop?.0 == "- Plan\n    - First")
-        #expect(textDrop?.1 == .markdown)
-        #expect(textDrop?.2 == "root")
-        #expect(textDrop?.3 == point)
+        #expect(droppedText == "- Plan\n    - First")
+        #expect(droppedFormat == .markdown)
+        #expect(droppedTextTarget == "root")
+        #expect(droppedTextPoint == point)
 
         let urlBoard = makePasteboard {
             $0.setString("https://example.com", forType: .URL)
             $0.setString("Example", forType: .string)
         }
         #expect(view.performDrop(urlBoard, targetID: nil, modelPoint: point))
-        #expect(urlDrop?.0 == "https://example.com")
-        #expect(urlDrop?.1 == "Example")
-        #expect(urlDrop?.2 == nil)
-        #expect(urlDrop?.3 == point)
+        #expect(droppedURL == "https://example.com")
+        #expect(droppedTitle == "Example")
+        #expect(droppedURLTarget == nil)
+        #expect(droppedURLPoint == point)
+    }
+
+    @Test func fileURLDropsStayOnTheFileAttachmentPath() throws {
+        let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        var droppedFiles: [URL]?
+        var droppedText = false
+        var droppedURL = false
+        view.onDropFiles = { urls, _ in droppedFiles = urls }
+        view.onDropText = { _, _, _, _ in droppedText = true }
+        view.onDropURL = { _, _, _, _ in droppedURL = true }
+
+        for ext in ["png", "pdf"] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arbor-drop-\(UUID().uuidString).\(ext)")
+            defer { try? FileManager.default.removeItem(at: url) }
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+
+            // A file drag also carries a filename string; the file URL
+            // must win (ADR-0042), never a one-row text or link node.
+            let board = makePasteboard { item in
+                item.setData(url.dataRepresentation, forType: .fileURL)
+                item.setString(url.lastPathComponent, forType: .string)
+            }
+            droppedFiles = nil
+            droppedText = false
+            droppedURL = false
+
+            #expect(view.performDrop(board, targetID: "root", modelPoint: .zero))
+            #expect(droppedFiles == [url])
+            #expect(droppedText == false)
+            #expect(droppedURL == false)
+        }
+    }
+
+    @Test func oversizedTextDropsAreConsumedWithoutInserting() throws {
+        let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        var dropped = false
+        view.onDropText = { _, _, _, _ in dropped = true }
+        let huge = String(repeating: "x", count: CanvasDropClassifier.maximumTextBytes + 1)
+        let board = makePasteboard { $0.setString(huge, forType: .string) }
+
+        #expect(view.performDrop(board, targetID: nil, modelPoint: .zero))
+        #expect(dropped == false)
     }
 
     @Test func insertIndexLandsAfterTheTargetInDisplayedOrder() throws {
@@ -186,4 +282,23 @@ struct ExternalDropTests {
         #expect(left.parent == "root")
         #expect(left.index == 1)
     }
+}
+
+@MainActor
+private final class FakeEditorView: NSView, CanvasInternalDragSource {}
+
+/// Proves hover validation never asks for the payload: the flag flips
+/// only when the pasteboard actually materialises the string.
+private final class CountingStringProvider: NSObject, NSPasteboardItemDataProvider {
+    nonisolated(unsafe) var requested = false
+
+    func pasteboard(
+        _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+        provideDataForType type: NSPasteboard.PasteboardType
+    ) {
+        requested = true
+        item.setString("- Late", forType: .string)
+    }
+
+    func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {}
 }

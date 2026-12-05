@@ -424,7 +424,7 @@ public final class NodeTextEditor {
 /// and confines hit-testing to the node so the overlay's growth room never
 /// eats canvas clicks.
 @MainActor
-final class EditingTextView: NSTextView {
+final class EditingTextView: NSTextView, CanvasInternalDragSource {
     var editor: NodeTextEditor?
     /// Typing undo is internal to the edit session: it must never land on
     /// the document's undo manager, where it would shadow the commit's

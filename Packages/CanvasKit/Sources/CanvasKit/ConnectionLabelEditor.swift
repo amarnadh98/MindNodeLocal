@@ -93,7 +93,7 @@ public final class ConnectionLabelEditor {
 /// The label's text view: commits on ⏎/⎋/focus loss — a plain single
 /// line edit.
 @MainActor
-private final class LabelTextView: NSTextView {
+private final class LabelTextView: NSTextView, CanvasInternalDragSource {
     weak var editor: ConnectionLabelEditor?
 
     override func keyDown(with event: NSEvent) {

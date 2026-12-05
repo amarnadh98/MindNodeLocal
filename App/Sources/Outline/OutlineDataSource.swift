@@ -150,12 +150,25 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
             return acceptInternalDrop(
                 dragged: dragged, item: item, index: index, controller: controller)
         }
-        guard let payload = externalPayload(from: info.draggingPasteboard),
+        let pasteboard = info.draggingPasteboard
+        let files = CanvasDropClassifier.fileURLs(from: pasteboard)
+        if !files.isEmpty,
+            files.allSatisfy({ CanvasDropClassifier.textFormat(for: $0) != nil }),
+            CanvasDropClassifier.exceedsTextLimit(fileURLs: files)
+        {
+            NSSound.beep()
+            return false
+        }
+        guard let payload = externalPayload(from: pasteboard),
             let insertion = externalInsertion(item: item, index: index),
             let action = externalDropAction(
                 payload, parent: insertion.parent, index: insertion.index,
                 unfold: insertion.unfold)
         else { return false }
+        if case .text(let text, _) = payload, CanvasDropClassifier.exceedsTextLimit(text) {
+            NSSound.beep()
+            return false
+        }
         controller.perform(action)
         return true
     }
@@ -211,16 +224,13 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
         case url(String, String?)
     }
 
-    /// Cheap validation: does the pasteboard carry an outline flavour?
-    /// File drops only check their extensions — the contents are read
-    /// once, on accept, not on every hover update.
+    /// Cheap validation: does the pasteboard declare an outline flavour?
+    /// Only the declared types are inspected (ADR-0042); the payload —
+    /// file names, then file contents — is materialised once, on accept.
+    /// A non-text file therefore passes here and is rejected when the
+    /// drop is accepted.
     func hasExternalPayload(from pasteboard: NSPasteboard) -> Bool {
-        let files = CanvasDropClassifier.fileURLs(from: pasteboard)
-        if !files.isEmpty {
-            return files.allSatisfy { CanvasDropClassifier.textFormat(for: $0) != nil }
-        }
-        if CanvasDropClassifier.url(from: pasteboard) != nil { return true }
-        return CanvasDropClassifier.text(from: pasteboard) != nil
+        CanvasDropClassifier.declares(CanvasDropClassifier.outlineDropTypes, on: pasteboard)
     }
 
     /// Reads the same external flavours the canvas accepts. Text files

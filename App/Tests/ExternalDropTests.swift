@@ -14,13 +14,13 @@ import Testing
 @MainActor
 struct ExternalDropTests {
     /// root ─ a (leaf), b (leaf).
-    private static func dropModel() -> MapModel {
+    private static func dropModel(folded: Set<String> = []) -> MapModel {
         var model = MapModel.emptyDocument(docID: "drops")
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         for (id, parent) in [("root", nil as String?), ("a", "root"), ("b", "root")] {
             model.nodes[id] = Node(
                 id: id, parent: parent, title: NodeTitle(text: "node \(id)"),
-                created: date, modified: date)
+                folded: folded.contains(id), created: date, modified: date)
             if let parent {
                 model.nodes[parent]?.children.append(id)
             } else {
@@ -121,6 +121,24 @@ struct ExternalDropTests {
         document.close()
     }
 
+    @Test func textDropOntoFoldedNodeUnfoldsInTheSameUndoStep() throws {
+        let (document, controller) = try makeShownDropDocument(folded: ["a"])
+        document.undoManager?.groupsByEvent = false
+        #expect(document.model.nodes["a"]?.folded == true)
+
+        controller.performTextDrop("Kid", format: .auto, onto: "a", at: .zero)
+
+        let kidID = try #require(document.model.nodes["a"]?.children.last)
+        #expect(document.model.nodes["a"]?.folded == false)
+        #expect(controller.canvas.selection == [kidID])
+
+        document.undoManager?.undo()
+        #expect(document.model.nodes["a"]?.folded == true)
+        #expect(document.model.nodes[kidID] == nil)
+
+        document.close()
+    }
+
     @Test func outlineDropOnARowParentsTheHierarchyThere() throws {
         let (document, controller) = try makeShownDropDocument()
         document.undoManager?.groupsByEvent = false
@@ -159,7 +177,7 @@ struct ExternalDropTests {
         document.close()
     }
 
-    @Test func outlineValidationRejectsNonOutlineFilesAndAcceptsText() throws {
+    @Test func outlineHoverChecksTypesOnlyAndAcceptRejectsNonOutlineFiles() throws {
         let (document, controller) = try makeShownDropDocument()
         let source = controller.outlineController.dataSource
 
@@ -170,27 +188,30 @@ struct ExternalDropTests {
         textBoard.writeObjects([textItem])
         #expect(source.hasExternalPayload(from: textBoard))
 
+        // Hover checks declared types only (ADR-0042), so a file passes
+        // validation; the accept path reads its extension and rejects it.
         let fileBoard = NSPasteboard(name: NSPasteboard.Name("arbor-drop-\(UUID().uuidString)"))
         fileBoard.clearContents()
         let fileItem = NSPasteboardItem()
         let pdf = URL(fileURLWithPath: "/tmp/arbor-drop.pdf")
         fileItem.setData(pdf.dataRepresentation, forType: .fileURL)
         fileBoard.writeObjects([fileItem])
-        #expect(!source.hasExternalPayload(from: fileBoard))
+        #expect(source.hasExternalPayload(from: fileBoard))
+        #expect(source.externalPayload(from: fileBoard) == nil)
 
         document.close()
     }
 
     // MARK: helpers
 
-    private func makeShownDropDocument() throws
+    private func makeShownDropDocument(folded: Set<String> = []) throws
         -> (MapDocument, DocumentWindowController)
     {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("drops-\(UUID().uuidString).arbor")
         defer { try? FileManager.default.removeItem(at: url) }
         try ArborPackage.write(
-            Self.dropModel(), meta: PackageMeta(docID: "drops"), to: url)
+            Self.dropModel(folded: folded), meta: PackageMeta(docID: "drops"), to: url)
 
         let document = try #require(
             try NSDocumentController.shared.makeDocument(

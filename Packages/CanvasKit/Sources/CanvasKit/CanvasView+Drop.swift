@@ -21,6 +21,62 @@ public enum CanvasDropClassifier {
     /// The page-title companion some apps write beside `public.url`.
     public static let urlNameType = NSPasteboard.PasteboardType("public.url-name")
 
+    /// Schemes that become link nodes (ADR-0042). Any other scheme — a
+    /// `todo:`/`x-apple:` string, say — stays an outline text drop.
+    public static let linkSchemes: Set<String> = ["http", "https", "mailto", "file"]
+
+    /// The largest text payload a drop accepts: 2 MB (ADR-0042). Hover
+    /// validation never reads content, so the cap is checked once when
+    /// the drop is accepted; bigger payloads are refused with a beep.
+    public static let maximumTextBytes = 2 * 1_024 * 1_024
+
+    /// Every pasteboard flavour the canvas consumes (SPEC §6.2).
+    public static let dropTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL,
+        .png,
+        .tiff,
+        .string,
+        .URL,
+        markdownType,
+        opmlType,
+    ]
+
+    /// The flavours an outline row consumes: the same set without raw
+    /// image bytes (an image is not outline content).
+    public static let outlineDropTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL,
+        .string,
+        .URL,
+        markdownType,
+        opmlType,
+    ]
+
+    /// Cheap hover validation: only the declared types are inspected,
+    /// never the payload (ADR-0042). A Finder drag must not be read on
+    /// every `draggingUpdated`.
+    public static func declares(
+        _ types: [NSPasteboard.PasteboardType], on pasteboard: NSPasteboard
+    ) -> Bool {
+        guard let declared = pasteboard.types else { return false }
+        return declared.contains { types.contains($0) }
+    }
+
+    /// Whether a materialised outline text payload exceeds the 2 MB cap.
+    public static func exceedsTextLimit(_ text: String) -> Bool {
+        text.utf8.count > maximumTextBytes
+    }
+
+    /// Whether a text-file drop exceeds the 2 MB cap, from file sizes —
+    /// checked before any content is read.
+    public static func exceedsTextLimit(fileURLs: [URL]) -> Bool {
+        var total = 0
+        for url in fileURLs {
+            total += (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if total > maximumTextBytes { return true }
+        }
+        return false
+    }
+
     /// Raw image bytes on the first item (`.png` wins over `.tiff`).
     public static func imageData(from pasteboard: NSPasteboard) -> (data: Data, ext: String)? {
         guard let item = pasteboard.pasteboardItems?.first else { return nil }
@@ -44,15 +100,24 @@ public enum CanvasDropClassifier {
 
     /// A dropped URL and its page title, when provided. `public.url`
     /// wins; a plain string that is one bare URL is the same intent.
-    /// The title comes from `public.url-name`, else the `.string`
-    /// flavour when it is neither the URL nor another URL.
+    /// Only `http`, `https`, `mailto` and `file` schemes become links
+    /// (ADR-0042) — anything else falls through to the text drop. The
+    /// title comes from `public.url-name`, else the `.string` flavour
+    /// when it is neither the URL nor another URL.
     public static func url(from pasteboard: NSPasteboard) -> (url: String, title: String?)? {
         guard let item = pasteboard.pasteboardItems?.first else { return nil }
-        let declared = item.string(forType: .URL)
-        let string = item.string(forType: .string)
-        let url = declared ?? string.flatMap { bareURL($0) }
+        return url(
+            declared: item.string(forType: .URL),
+            string: item.string(forType: .string),
+            pageTitle: item.string(forType: urlNameType))
+    }
+
+    private static func url(
+        declared: String?, string: String?, pageTitle named: String?
+    ) -> (url: String, title: String?)? {
+        let url = declared.flatMap(linkURL) ?? string.flatMap { bareURL($0) }
         guard let url, !url.isEmpty else { return nil }
-        let named = item.string(forType: urlNameType)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let named = named?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title: String?
         if let named, !named.isEmpty {
             title = named
@@ -68,17 +133,20 @@ public enum CanvasDropClassifier {
     /// The outline text on the pasteboard, with the format its declared
     /// flavour names (OPML over Markdown over auto-detected text).
     /// Suppressed when the drag is a URL: a URL drag also carries text.
+    /// The `.string` flavour is read exactly once here (ADR-0042).
     public static func text(from pasteboard: NSPasteboard) -> (text: String, format: CanvasDropTextFormat)? {
-        guard url(from: pasteboard) == nil,
-            let item = pasteboard.pasteboardItems?.first
-        else { return nil }
+        guard let item = pasteboard.pasteboardItems?.first else { return nil }
+        let plain = item.string(forType: .string)
+        guard url(declared: item.string(forType: .URL), string: plain, pageTitle: nil) == nil else {
+            return nil
+        }
         if let opml = item.string(forType: opmlType), !opml.isEmpty {
             return (opml, .opml)
         }
         if let markdown = item.string(forType: markdownType), !markdown.isEmpty {
             return (markdown, .markdown)
         }
-        if let plain = item.string(forType: .string), !plain.isEmpty {
+        if let plain, !plain.isEmpty {
             return (plain, .auto)
         }
         return nil
@@ -118,12 +186,30 @@ public enum CanvasDropClassifier {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
             !trimmed.contains(where: \.isWhitespace),
-            let components = URLComponents(string: trimmed),
-            components.scheme != nil
+            isLinkURL(trimmed)
         else { return nil }
         return trimmed
     }
+
+    /// An allowed link scheme. A malformed URL is not a link.
+    static func isLinkURL(_ text: String) -> Bool {
+        guard let scheme = URLComponents(string: text)?.scheme?.lowercased() else { return false }
+        return linkSchemes.contains(scheme)
+    }
+
+    /// A declared `public.url` that names one of the allowed schemes.
+    static func linkURL(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, isLinkURL(trimmed) else { return nil }
+        return trimmed
+    }
 }
+
+/// Marks a view whose drags are edits inside the canvas itself (the
+/// inline title editor, the connection-label editor), never external
+/// content. Dragging selected title text out of the editor and onto the
+/// canvas must not create a second node (ADR-0042).
+protocol CanvasInternalDragSource: AnyObject {}
 
 /// Finder/app drops on the canvas (SPEC §6.2 "Drop from Finder or
 /// other apps"): images become node images (F-CNT-2), text, Markdown
@@ -134,15 +220,7 @@ public enum CanvasDropClassifier {
 /// own every model change (SPEC §11.3), each one undo step.
 extension CanvasView {
     /// Every pasteboard flavour the canvas accepts (SPEC §6.2).
-    public static let dropTypes: [NSPasteboard.PasteboardType] = [
-        .fileURL,
-        .png,
-        .tiff,
-        .string,
-        .URL,
-        CanvasDropClassifier.markdownType,
-        CanvasDropClassifier.opmlType,
-    ]
+    public static let dropTypes: [NSPasteboard.PasteboardType] = CanvasDropClassifier.dropTypes
 
     /// Called by the host (App-side wiring); registers every external
     /// drop flavour — files, images, text, Markdown, OPML and URLs.
@@ -176,20 +254,34 @@ extension CanvasView {
         nodeID(at: viewPoint)
     }
 
+    /// True when a drag started inside one of the canvas's own inline
+    /// editors (ADR-0042): selected title text dragged out of the node
+    /// editor is an edit, not a new node.
+    static func isInternalDragSource(_ source: Any?) -> Bool {
+        source is CanvasInternalDragSource
+    }
+
+    private func isInternalDrag(_ sender: NSDraggingInfo) -> Bool {
+        Self.isInternalDragSource(sender.draggingSource)
+    }
+
+    /// Hover validation reads the declared types only; the payload is
+    /// materialised once, on accept (ADR-0042).
     private func usableDrop(_ pasteboard: NSPasteboard) -> Bool {
-        if CanvasDropClassifier.imageData(from: pasteboard) != nil { return true }
-        if !CanvasDropClassifier.fileURLs(from: pasteboard).isEmpty { return true }
-        if CanvasDropClassifier.url(from: pasteboard) != nil { return true }
-        return CanvasDropClassifier.text(from: pasteboard) != nil
+        CanvasDropClassifier.declares(Self.dropTypes, on: pasteboard)
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !isEditing, usableDrop(sender.draggingPasteboard) else { return [] }
+        guard !isEditing, !isInternalDrag(sender), usableDrop(sender.draggingPasteboard) else {
+            return []
+        }
         return .copy
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !isEditing, usableDrop(sender.draggingPasteboard) else { return [] }
+        guard !isEditing, !isInternalDrag(sender), usableDrop(sender.draggingPasteboard) else {
+            return []
+        }
         let point = convert(sender.draggingLocation, from: nil)
         overlays.showDropHighlight(self, id: dropTargetID(at: point))
         return .copy
@@ -204,7 +296,7 @@ extension CanvasView {
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard !isEditing else { return false }
+        guard !isEditing, !isInternalDrag(sender) else { return false }
         let point = convert(sender.draggingLocation, from: nil)
         let target = dropTargetID(at: point)
         let modelPoint = camera.modelPoint(for: point)
@@ -228,6 +320,11 @@ extension CanvasView {
         }
         let files = CanvasDropClassifier.fileURLs(from: pasteboard)
         if !files.isEmpty {
+            let textFiles = files.allSatisfy { CanvasDropClassifier.textFormat(for: $0) != nil }
+            if textFiles, CanvasDropClassifier.exceedsTextLimit(fileURLs: files) {
+                NSSound.beep()
+                return true
+            }
             if let text = CanvasDropClassifier.text(fromFileURLs: files) {
                 onDropText?(text.text, text.format, targetID, modelPoint)
             } else {
@@ -240,6 +337,10 @@ extension CanvasView {
             return true
         }
         if let text = CanvasDropClassifier.text(from: pasteboard) {
+            guard !CanvasDropClassifier.exceedsTextLimit(text.text) else {
+                NSSound.beep()
+                return true
+            }
             onDropText?(text.text, text.format, targetID, modelPoint)
             return true
         }

@@ -38,12 +38,19 @@ not a second parser.
    that the user did not enable. A URL without a scheme gets `https://` on
    the stored link, matching ⌘K's auto-https rule; the visible title keeps
    what the user dropped.
+   Only `http`, `https`, `mailto` and `file` URLs become link nodes (from
+   either `public.url` or a bare URL string). Any other scheme — `todo:`,
+   `x-apple:`, an app's private scheme — is outline text, so it becomes
+   text nodes instead of a link the app cannot open.
 4. **Canvas placement.** A drop on a node parents the parsed hierarchy as
-   that node's last children; empty canvas inserts roots. Text/Markdown/
-   OPML roots dropped on empty canvas carry the same floating offset the
-   double-click path uses (F-CAN-5), computed from a probe layout, so the
-   result appears at the drop point. Only the first top-level root takes
-   the offset; a multi-root drop keeps the rest at their auto slots.
+   that node's last children; empty canvas inserts roots. A drop on a
+   folded node unfolds it in the same grouped command, so the content is
+   visible and the selection scrolls to it, exactly like the outline. Text/
+   Markdown/OPML roots dropped on empty canvas carry the same floating
+   offset the double-click path uses (F-CAN-5), computed from a probe
+   layout, so the result appears at the drop point. Only the first
+   top-level root takes the offset; a multi-root drop keeps the rest at
+   their auto slots.
 5. **Outline placement.** On a row, the drop appends as the row's last
    child and unfolds a folded target in the same grouped step. In a gap,
    the new rows land as siblings directly below the row above the gap,
@@ -58,6 +65,20 @@ not a second parser.
    in-flight drag would land on (`CanvasOverlays.dropHighlightID`) instead
    of changing the selection as the old file-drop code did. The selection
    only moves when the drop actually performs a command.
+8. **Hover is types-only; payloads are read once on accept.** Both views
+   validate a drag from `NSPasteboard.types` alone — never from `.string`
+   or file contents — so `draggingUpdated` stays cheap for huge payloads.
+   The NSString/file is materialised once in `performDrop`/`acceptDrop`.
+   Text payloads larger than **2 MB** are refused with the system beep
+   (no sheet: a modal panel in the middle of a drag is worse than the
+   missing insert), and text files are size-checked from file metadata
+   before any read. The cap protects the single undo step and the model
+   from an accidental giant paste.
+9. **Drags from the canvas's own editors are not drops.** The inline node
+   title editor and the connection-label editor mark themselves as
+   `CanvasInternalDragSource`; dragging selected text out of them and
+   back onto the canvas is an edit, never a new node. This complements
+   the existing `isEditing` guard for the session's whole lifetime.
 
 ## Consequences
 
@@ -71,3 +92,7 @@ not a second parser.
 - Mixed multi-file drops fall back to the attachment path (all files are
   attached) rather than partially parsing one and attaching the rest, so
   one drop still means one intent.
+- A drag from another app that declares only an unknown scheme falls back
+  to text; the link node is never created for a URL Arbor could not open.
+- A >2 MB text drop is a beep and no change: the user can still paste the
+  content in smaller pieces or import the file.

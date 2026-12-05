@@ -473,7 +473,7 @@
 		FB46BCD65592DE6251B0A425 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		FB73A03A348D9A4F91D9E528 /* SampleMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleMap.swift; sourceTree = "<group>"; };
 		FD17D79F4E90F384126B103B /* DocumentSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentSafetyTests.swift; sourceTree = "<group>"; };
-		"TEMP_7CD1F407-CADC-404D-B15D-86CA7A6F9E8E" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_FBE0223F-E02B-4451-86FF-61F386118EBF" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1017,12 +1017,12 @@
 			path = Extensions;
 			sourceTree = "<group>";
 		};
-		"TEMP_07145FBB-D647-49C8-A662-2510D9987963" /* t3-6504053d-6ec211f08fd0024b */ = {
+		"TEMP_5FD5E928-D290-4F07-B424-EAFFD9092BB4" /* app-delegate */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_7CD1F407-CADC-404D-B15D-86CA7A6F9E8E" /* Config.xcconfig */,
+				"TEMP_FBE0223F-E02B-4451-86FF-61F386118EBF" /* Config.xcconfig */,
 			);
-			path = "t3-6504053d-6ec211f08fd0024b";
+			path = "app-delegate";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -1656,7 +1656,7 @@
 		};
 		A2396F600F9938514A49C23D /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_7CD1F407-CADC-404D-B15D-86CA7A6F9E8E" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_FBE0223F-E02B-4451-86FF-61F386118EBF" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -1773,7 +1773,7 @@
 		};
 		F3B5660B858E3E1D07FBBD89 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_7CD1F407-CADC-404D-B15D-86CA7A6F9E8E" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_FBE0223F-E02B-4451-86FF-61F386118EBF" /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;

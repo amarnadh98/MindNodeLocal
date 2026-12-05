@@ -36,7 +36,9 @@ extension DocumentWindowController {
                 fromText: text, parent: anchor.parent, index: anchor.index,
                 format: pasteFormat(format), in: store.model)
         else { return }
-        performDropInsertion(command, parent: anchor.parent, at: modelPoint, in: store.model)
+        performDropInsertion(
+            command, parent: anchor.parent, unfold: anchor.unfold,
+            at: modelPoint, in: store.model)
     }
 
     /// A URL drop: one node titled from the page title (or the URL
@@ -52,18 +54,22 @@ extension DocumentWindowController {
                 url: url, title: title, parent: anchor.parent, index: anchor.index,
                 in: store.model)
         else { return }
-        performDropInsertion(command, parent: anchor.parent, at: modelPoint, in: store.model)
+        performDropInsertion(
+            command, parent: anchor.parent, unfold: anchor.unfold,
+            at: modelPoint, in: store.model)
     }
 
     /// The drop's landing slot: a node under the cursor parents the
-    /// content as its last child; empty canvas appends a root.
+    /// content as its last child — unfolding a folded target in the same
+    /// step so the drop is visible, like the outline (ADR-0042) — and
+    /// empty canvas appends a root.
     func dropAnchor(
         onto nodeID: String?, in model: MapModel
-    ) -> (parent: String?, index: Int) {
+    ) -> (parent: String?, index: Int, unfold: String?) {
         guard let nodeID, let node = model.nodes[nodeID] else {
-            return (nil, model.roots.count)
+            return (nil, model.roots.count, nil)
         }
-        return (nodeID, node.children.count)
+        return (nodeID, node.children.count, node.folded ? nodeID : nil)
     }
 
     private func pasteFormat(_ format: CanvasDropTextFormat) -> PasteFormat? {
@@ -74,19 +80,25 @@ extension DocumentWindowController {
         }
     }
 
-    /// Performs the inserted subtrees as one undo step. A root drop on
-    /// empty canvas carries the same floating offset the double-click
+    /// Performs the inserted subtrees as one undo step. A folded target
+    /// unfolds in the same grouped command, so the drop is visible and
+    /// the selection scrolls to it (matching the outline). A root drop
+    /// on empty canvas carries the same floating offset the double-click
     /// path uses (F-CAN-5) so the new branch appears where it was
     /// dropped instead of at its auto slot.
     private func performDropInsertion(
-        _ command: MapCommand, parent: String?, at modelPoint: CGPoint, in model: MapModel
+        _ command: MapCommand, parent: String?, unfold: String?, at modelPoint: CGPoint,
+        in model: MapModel
     ) {
         guard case .insertSubtrees(_, let anchors) = command else {
             perform(command) { _ in [] }
             return
         }
         let ids = Set(anchors.map(\.id))
-        var final = command
+        var commands: [MapCommand] = [command]
+        if let unfold {
+            commands.append(.setFolded(id: unfold, folded: false))
+        }
         if parent == nil, let first = anchors.first {
             var probe = model
             try? command.apply(to: &probe)
@@ -94,16 +106,13 @@ extension DocumentWindowController {
                 model: probe, variant: currentVariant(), measurer: SceneRenderer.sharedMeasurer,
                 theme: ThemeCatalog.shared.theme(for: probe))
             let frame = scene.nodes[first.id]?.frame ?? .zero
-            final = .group(
-                name: "Drop",
-                commands: [
-                    command,
-                    .setOffset(
-                        id: first.id,
-                        offset: ModelOffset(
-                            x: modelPoint.x - frame.midX, y: modelPoint.y - frame.midY)),
-                ])
+            commands.append(
+                .setOffset(
+                    id: first.id,
+                    offset: ModelOffset(
+                        x: modelPoint.x - frame.midX, y: modelPoint.y - frame.midY)))
         }
+        let final = commands.count == 1 ? command : .group(name: "Drop", commands: commands)
         perform(final) { _ in ids }
         canvas.scrollSelectionIntoView()
     }
