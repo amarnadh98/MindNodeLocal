@@ -18,6 +18,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// §6.3: the contextual floating bar above a settled selection.
     let contextualBar = ContextualBarController()
 
+    /// F-CNT-1: the persistent Notes sidebar (a trailing split item
+    /// beside the inspector) and the detached floating note windows,
+    /// keyed by node id. Visibility/state live in the controller files
+    /// under App/Sources/Notes/.
+    let notesSidebar = NotesSidebarController()
+    var detachedNoteWindows: [String: DetachedNoteWindowController] = [:]
+
     /// F-STY-4 live theme preview: the theme grid's hovered tile pins
     /// the scene's theme WITHOUT touching the model (view-only; hover
     /// never dirties the document). `nil` = the stored selection.
@@ -120,6 +127,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // canvas and window); the pane installs only after `super.init`.
         inspector.host = self
         contextualBar.attach(to: self)
+        notesSidebar.attach(self)
 
         canvas.onEffectiveAppearanceChange = { [weak self] in
             self?.updateScene(preserveCamera: true)
@@ -140,6 +148,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             self?.canvasSelectionDidChange(ids)
             // The inspector's snapshot follows the selection.
             self?.inspector.refresh()
+            // F-CNT-1: the Notes sidebar follows the selection (flushing
+            // the previous node's session first).
+            self?.notesSidebar.selectionDidChange()
             // §6.3: the contextual bar waits for the selection to
             // settle.
             self?.contextualBar.selectionDidChange()
@@ -265,6 +276,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // The inspector's first install (persisted preference) and
         // snapshot; later refreshes ride selection and model changes.
         inspectorWindowDidShow()
+        // F-CNT-1: the persistent Notes sidebar, same persisted-preference
+        // first-show path.
+        notesSidebarWindowDidShow()
         // F-CAN-8: a stored view state restores the camera and the
         // (sanitized) selection INSTEAD of zoom-to-fit; only a document
         // with no sidecar (or a corrupt one) fits.
@@ -478,6 +492,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // The inspector follows every store change (theme, appearance,
         // structure, style edits included).
         inspector.refresh()
+        // F-CNT-1: an open note surface follows deletions/undos and
+        // retitles its detached windows.
+        refreshNoteSurfaces()
         // §6.3: the bar repositions against the rebuilt scene.
         contextualBar.reposition()
         // F-FOC: refresh the find matches and the dimming against the
@@ -535,6 +552,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         saveViewStateNow()
         contextualBar.dismiss()
+        closeNoteSurfaces()
     }
 
     /// Reopen restore: the stored camera and selection come back as they

@@ -24,7 +24,7 @@ extension DocumentWindowController {
     /// rebuild the canvas instance); without it the window's content
     /// view is assigned directly, exactly as before the pane existed.
     func setMainContentView(_ view: NSView) {
-        if inspector.isInstalled {
+        if inspector.hasSplit {
             inspector.setMainView(view)
         } else {
             window?.contentView = view

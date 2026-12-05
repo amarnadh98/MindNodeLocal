@@ -29,6 +29,14 @@ enum DocumentPreferences {
         set { suite.set(newValue, forKey: Keys.inspectorVisible) }
     }
 
+    /// Whether the persistent Notes sidebar is visible (F-CNT-1,
+    /// SPEC §4.1: hidden by default, like the inspector). Window-chrome
+    /// preference, not per-map view state.
+    static var notesSidebarVisible: Bool {
+        get { suite.bool(forKey: Keys.notesSidebarVisible) }
+        set { suite.set(newValue, forKey: Keys.notesSidebarVisible) }
+    }
+
     /// Recently picked colors, newest first (F-STY-7), capped at 12.
     static var recentColors: [String] {
         get { suite.stringArray(forKey: Keys.recentColors) ?? [] }
@@ -119,6 +127,7 @@ enum DocumentPreferences {
 
     private enum Keys {
         static let inspectorVisible = "arbor.inspectorVisible"
+        static let notesSidebarVisible = "arbor.notesSidebarVisible"
         static let recentColors = "arbor.recentColors"
         static let spacingPreset = "arbor.spacingPreset"
         static let siblingGap = "arbor.siblingGap"

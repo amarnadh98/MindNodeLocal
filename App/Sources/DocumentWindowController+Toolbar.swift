@@ -410,6 +410,7 @@ extension DocumentWindowController {
             return validateRelationMenuItem(menuItem) ?? validateFocusFindMenuItem(menuItem)
                 ?? validateThemesMenuItem(menuItem) ?? validateMediaMenuItem(menuItem)
                 ?? validateInspectorMenuItem(menuItem) ?? validateStructureMenuItem(menuItem)
+                ?? validateNotesMenuItem(menuItem)
                 ?? validatePrintMenuItem(menuItem) ?? validateDocumentSafetyMenuItem(menuItem)
                 ?? true
         }
