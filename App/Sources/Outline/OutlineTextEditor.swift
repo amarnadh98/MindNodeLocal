@@ -30,6 +30,10 @@ extension OutlineViewController {
             let cell =
                 outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? OutlineRowCellView
         else { return }
+        // The variable-height cell may not have laid out yet (a fresh
+        // reload); place its pieces before the editor copies the title
+        // frame.
+        cell.layoutSubtreeIfNeeded()
 
         let font = Self.titleFont
         let color = NSColor.labelColor

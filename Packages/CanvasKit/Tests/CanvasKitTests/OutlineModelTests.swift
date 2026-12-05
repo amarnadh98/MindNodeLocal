@@ -337,6 +337,54 @@ struct OutlineModelTests {
         #expect(OutlineCommands.foldCommand(id: "b", folded: true, in: folded) == nil)
     }
 
+    // MARK: open-tasks filter and type-select (F-OUT-5/6)
+
+    @Test func openTaskScopeKeepsOpenTasksAndTheirAncestors() {
+        let model = Self.taskModel()
+        let scope = OutlineModel.openTaskScope(in: model)
+        // root → branch → open; root → done; root → plain.
+        #expect(scope == ["root", "branch", "open", "root2", "openTwo"])
+        #expect(!scope.contains("done"))
+        #expect(!scope.contains("plain"))
+    }
+
+    @Test func openTasksOnlyRowsHideOtherBranchesAndDescendOnlyKeptNodes() {
+        let model = Self.taskModel()
+        let rows = OutlineModel.rows(
+            in: model, options: OutlineOptions(showsOpenTasksOnly: true),
+            sideOf: Self.resolver(model))
+        #expect(rows.map(\.id) == ["root", "branch", "open", "root2", "openTwo"])
+        #expect(rows.map(\.depth) == [0, 1, 2, 0, 1])
+        // The unfiltered projection still shows everything.
+        let all = OutlineModel.rows(in: model, sideOf: Self.resolver(model))
+        #expect(all.count == 7)
+    }
+
+    @Test func foldedFilteredAncestorHidesItsOpenTaskDescendants() throws {
+        var model = Self.taskModel()
+        try MapCommand.setFolded(id: "branch", folded: true).apply(to: &model)
+        let rows = OutlineModel.rows(
+            in: model, options: OutlineOptions(showsOpenTasksOnly: true),
+            sideOf: Self.resolver(model))
+        // The ancestor itself stays (its own subtree holds the task);
+        // the folded row's children do not.
+        #expect(rows.map(\.id) == ["root", "branch", "root2", "openTwo"])
+    }
+
+    @Test func typeSelectFindsTheNextPrefixMatchAndWraps() {
+        let rows = ["a", "b", "c", "d"].map { OutlineRow(id: $0, depth: 0) }
+        let titles = ["a": "Alpha", "b": "Beta", "c": "Bravo", "d": "Charly"]
+        let title = { (id: String) in titles[id] ?? "" }
+        // From Alpha, "b" lands on Beta; continuing "br" lands on Bravo.
+        #expect(OutlineModel.typeSelectTarget(prefix: "b", from: "a", in: rows, title: title) == "b")
+        #expect(OutlineModel.typeSelectTarget(prefix: "br", from: "b", in: rows, title: title) == "c")
+        // Wrapping: from the last row, the first match is found again.
+        #expect(OutlineModel.typeSelectTarget(prefix: "al", from: "d", in: rows, title: title) == "a")
+        // Case- and diacritic-insensitive; no match is nil.
+        #expect(OutlineModel.typeSelectTarget(prefix: "BÉ", from: "a", in: rows, title: title) == "b")
+        #expect(OutlineModel.typeSelectTarget(prefix: "zz", from: "a", in: rows, title: title) == nil)
+    }
+
     // MARK: randomized outline ↔ map consistency (SPEC §14, M4 exit)
 
     @Test(arguments: [UInt64(11), UInt64(12), UInt64(13)])
@@ -449,6 +497,32 @@ extension OutlineModelTests {
 
     private static func resolver(_ model: MapModel) -> (String) -> SidePin? {
         { id in model.nodes[id]?.side ?? .right }
+    }
+
+    /// A tree with open tasks, a done task and plain nodes (F-OUT-5):
+    /// root → branch → open; root → done; root → plain; root2 → openTwo.
+    private static func taskModel() -> MapModel {
+        var model = MapModel(docID: "outline-tasks")
+        let stamp = Date(timeIntervalSince1970: 1_800_000_000)
+        func node(_ id: String, parent: String?, task: NodeTask? = nil) -> Node {
+            var node = Node(
+                id: id, parent: parent, title: NodeTitle(text: id), task: task)
+            node.created = stamp
+            node.modified = stamp
+            return node
+        }
+        model.nodes["root"] = node("root", parent: nil)
+        model.nodes["branch"] = node("branch", parent: "root")
+        model.nodes["open"] = node("open", parent: "branch", task: NodeTask(done: false))
+        model.nodes["done"] = node("done", parent: "root", task: NodeTask(done: true))
+        model.nodes["plain"] = node("plain", parent: "root")
+        model.nodes["root2"] = node("root2", parent: nil)
+        model.nodes["openTwo"] = node("openTwo", parent: "root2", task: NodeTask(done: false))
+        model.nodes["root"]?.children = ["branch", "done", "plain"]
+        model.nodes["branch"]?.children = ["open"]
+        model.nodes["root2"]?.children = ["openTwo"]
+        model.roots = ["root", "root2"]
+        return model
     }
 
     /// A random starting tree for the consistency fuzz.

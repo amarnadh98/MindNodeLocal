@@ -389,6 +389,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     item(
                         "Side by Side",
                         #selector(DocumentWindowController.showSideBySideViewAction(_:)), "3"),
+                    // F-OUT-5: inline notes/images/tags and the
+                    // open-tasks-only filter, persisted per user.
+                    outlineOptionsMenuItem(),
                     .separator(),
                     item("Zoom In", #selector(CanvasView.zoomInAction(_:)), "+"),
                     item("Zoom In", #selector(CanvasView.zoomInAction(_:)), "=", hidden: true),
@@ -546,6 +549,35 @@ extension AppDelegate {
             item("Page Setup…", #selector(NSDocument.runPageLayout(_:)), ""),
             .separator(),
         ]
+    }
+
+    /// F-OUT-5: the outline's display options. The item tags are the
+    /// `OutlinePreferences.Option` raw values; validation puts the
+    /// checkmark on each persisted state.
+    private func outlineOptionsMenuItem() -> NSMenuItem {
+        let submenu = NSMenu(title: "Outline Options")
+        submenu.addItem(
+            item(
+                "Show Notes", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.notes.rawValue))
+        submenu.addItem(
+            item(
+                "Show Images", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.images.rawValue))
+        submenu.addItem(
+            item(
+                "Show Tags", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.tags.rawValue))
+        submenu.addItem(.separator())
+        submenu.addItem(
+            item(
+                "Open Tasks Only",
+                #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.openTasksOnly.rawValue))
+        let menuItem = NSMenuItem()
+        menuItem.title = "Outline Options"
+        menuItem.submenu = submenu
+        return menuItem
     }
 
     /// F-EDT-11's Sort Children submenu: the canonical ⌃⌥⌘A is on
