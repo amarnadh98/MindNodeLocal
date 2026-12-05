@@ -124,6 +124,21 @@ struct CommandPropertyTests {
             .reorderSibling(id: nodeID, delta: Int(generator.next() % 5) - 2),
             .promote(id: nodeID),
             .setSide(id: nodeID, side: generator.next() % 2 == 0 ? .left : .right),
+            // F-EDT-11 structural commands (SPEC §6.1 Move, SPEC §9):
+            // balance repartition, a permutation reorder, offset reset
+            // and the pin-side builder.
+            .balanceRoots(roots: model.roots),
+            .sortChildren(
+                parent: nodeID,
+                order: Array((model.nodes[nodeID]?.children ?? []).reversed())),
+            .resetOffsets(ids: [nodeID]),
+            MapCommand.balanceMap(in: model),
+            MapCommand.sortChildren(parent: nodeID, key: .alphabetical, in: model),
+            MapCommand.sortChildren(parent: nodeID, key: .taskState, in: model),
+            MapCommand.sortChildren(parent: nodeID, key: .tag, in: model),
+            MapCommand.resetPosition(ids: [nodeID], in: model),
+            MapCommand.pinSide(
+                ids: [nodeID], side: generator.next() % 2 == 0 ? .left : nil, in: model),
             .setFolded(id: nodeID, folded: generator.next() % 2 == 0),
             .setOffset(id: nodeID, offset: ModelOffset(x: 10, y: -5)),
             .setTheme(id: generator.next() % 2 == 0 ? "ocean" : nil),

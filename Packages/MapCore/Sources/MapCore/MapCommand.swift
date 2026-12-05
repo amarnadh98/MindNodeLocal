@@ -13,6 +13,15 @@ public struct PaletteIndexAssignment: Sendable, Equatable, Hashable {
     }
 }
 
+/// The sort keys F-EDT-11's Sort Children action offers (SPEC §6.1
+/// Move: "Sort alphabetically ⌃⌥⌘A"); every key is a stable sort, so
+/// equal elements keep their document order.
+public enum ChildSortKey: String, Sendable, CaseIterable {
+    case alphabetical
+    case taskState
+    case tag
+}
+
 /// Where an inserted subtree top attaches: under `parent` at `index`, or as
 /// a root at `index` when `parent` is nil.
 public struct InsertionAnchor: Sendable, Equatable, Hashable {
@@ -80,6 +89,21 @@ public indirect enum MapCommand: Sendable, Equatable {
     case group(name: String, commands: [MapCommand])
     /// Sets the document's pinned side of a root child (F-LAY-1).
     case setSide(id: String, side: SidePin?)
+    /// Repartitions each listed root's children between the two sides by
+    /// subtree extent (F-EDT-11, SPEC §9): pinned children keep their
+    /// side, free children join the lighter side in document order. The
+    /// exact inverse restores every child's pre-state `side`.
+    case balanceRoots(roots: [String])
+    /// Replaces `parent`'s child order with `order` — F-EDT-11's Sort
+    /// Children (alphabetical / task state / tag; the key only picks the
+    /// order, the command carries it). `order` must be a permutation of
+    /// the current children. The exact inverse restores the pre-state
+    /// order.
+    case sortChildren(parent: String, order: [String])
+    /// Clears the manual offset of every node in `ids` (F-EDT-11's
+    /// Reset Position, ⌃⌘R, SPEC §6.1). The exact inverse restores each
+    /// node's stored offset.
+    case resetOffsets(ids: [String])
     /// Sets the folded flag of `id` (F-LAY-14).
     case setFolded(id: String, folded: Bool)
     /// Sets the manual offset of `id` (F-LAY-11). `nil` clears it.
@@ -235,6 +259,9 @@ public indirect enum MapCommand: Sendable, Equatable {
         case .insertSubtrees: "Duplicate Node"
         case .group(let name, _): name
         case .setSide: "Pin Side"
+        case .balanceRoots: "Balance Map"
+        case .sortChildren: "Sort Children"
+        case .resetOffsets: "Reset Position"
         case .setFolded: "Fold Node"
         case .setOffset: "Move Node"
         case .setConnections, .setBoundaries, .setSummaries: "Delete Node"
@@ -340,5 +367,126 @@ public indirect enum MapCommand: Sendable, Equatable {
             return PaletteIndexAssignment(id: childID, index: rotated)
         }
         return .recolorBranches(assignments: assignments)
+    }
+
+    /// Builds F-EDT-11's Balance Map action for every root that still
+    /// has an unpinned child. Returns nil when every root child is
+    /// already pinned (the action would change nothing, so it must not
+    /// register an empty undo step).
+    public static func balanceMap(in model: MapModel) -> MapCommand? {
+        let roots = model.roots.filter { rootID in
+            (model.nodes[rootID]?.children ?? []).contains { model.nodes[$0]?.side == nil }
+        }
+        return roots.isEmpty ? nil : .balanceRoots(roots: roots)
+    }
+
+    /// Builds one F-EDT-11 Sort Children command for `parent`. Returns
+    /// nil when the parent is unknown, has fewer than two children, or
+    /// the key's order already matches — a sort that moves nothing must
+    /// not register an undo step. The sort is stable (equal keys keep
+    /// document order).
+    public static func sortChildren(
+        parent: String, key: ChildSortKey, in model: MapModel
+    ) -> MapCommand? {
+        guard let node = model.nodes[parent], node.children.count > 1 else { return nil }
+        let order = sortedChildIDs(node.children, key: key, in: model)
+        guard order != node.children else { return nil }
+        return .sortChildren(parent: parent, order: order)
+    }
+
+    /// Builds F-EDT-11's Reset Position action for the ids that still
+    /// carry a manual offset. Returns nil when none does.
+    public static func resetPosition(ids: [String], in model: MapModel) -> MapCommand? {
+        var seen = Set<String>()
+        let targets = ids.filter { id in
+            guard seen.insert(id).inserted else { return false }
+            return model.nodes[id]?.offset != nil
+        }
+        return targets.isEmpty ? nil : .resetOffsets(ids: targets)
+    }
+
+    /// Builds one F-EDT-11 Pin Side action over the root children in
+    /// `ids` whose side differs from `side` (`nil` = automatic). Returns
+    /// nil when no selected node is a root child or nothing changes.
+    public static func pinSide(
+        ids: [String], side: SidePin?, in model: MapModel
+    ) -> MapCommand? {
+        var seen = Set<String>()
+        let targets = ids.filter { id in
+            guard seen.insert(id).inserted, isRootChild(id, in: model) else { return false }
+            return model.nodes[id]?.side != side
+        }
+        guard !targets.isEmpty else { return nil }
+        return .group(name: "Pin Side", commands: targets.map { .setSide(id: $0, side: side) })
+    }
+
+    /// True when `id` is a direct child of a root — the nodes a pinned
+    /// side applies to (F-LAY-1, SPEC §9). A root itself never carries
+    /// one.
+    public static func isRootChild(_ id: String, in model: MapModel) -> Bool {
+        guard let parentID = model.nodes[id]?.parent else { return false }
+        return model.nodes[parentID]?.parent == nil
+    }
+
+    /// The stable order `key` gives `children`. Alphabetical sorts by the
+    /// title (case- and diacritic-insensitive); task state puts open
+    /// tasks first, then non-tasks, then done tasks; tag sorts by the
+    /// first assigned tag's name with untagged nodes last. Equal keys
+    /// keep document order.
+    static func sortedChildIDs(
+        _ children: [String], key: ChildSortKey, in model: MapModel
+    ) -> [String] {
+        let indexed = children.enumerated().map { (id: $0.element, position: $0.offset) }
+        return indexed.sorted { lhs, rhs in
+            let comparison = compareChildren(lhs.id, rhs.id, key: key, in: model)
+            if comparison != 0 { return comparison < 0 }
+            return lhs.position < rhs.position
+        }.map(\.id)
+    }
+
+    private static func compareChildren(
+        _ lhs: String, _ rhs: String, key: ChildSortKey, in model: MapModel
+    ) -> Int {
+        switch key {
+        case .alphabetical:
+            return compareFolded(title(of: lhs, in: model), title(of: rhs, in: model))
+        case .taskState:
+            let left = taskStateRank(model.nodes[lhs]?.task)
+            let right = taskStateRank(model.nodes[rhs]?.task)
+            return left == right ? 0 : (left < right ? -1 : 1)
+        case .tag:
+            let left = firstTagName(of: lhs, in: model)
+            let right = firstTagName(of: rhs, in: model)
+            switch (left, right) {
+            case (nil, nil): return 0
+            case (nil, _): return 1
+            case (_, nil): return -1
+            case (let left?, let right?): return compareFolded(left, right)
+            }
+        }
+    }
+
+    private static func compareFolded(_ lhs: String, _ rhs: String) -> Int {
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let left = lhs.folding(options: options, locale: Locale(identifier: "en_US_POSIX"))
+        let right = rhs.folding(options: options, locale: Locale(identifier: "en_US_POSIX"))
+        if left == right { return 0 }
+        return left < right ? -1 : 1
+    }
+
+    private static func title(of id: String, in model: MapModel) -> String {
+        model.nodes[id]?.title.text ?? ""
+    }
+
+    /// Open tasks first (actionable), then non-tasks, then completed
+    /// tasks — the grouping users read a "by task state" sort as.
+    private static func taskStateRank(_ task: NodeTask?) -> Int {
+        guard let task else { return 1 }
+        return task.done ? 2 : 0
+    }
+
+    private static func firstTagName(of id: String, in model: MapModel) -> String? {
+        guard let tagID = model.nodes[id]?.tags?.first else { return nil }
+        return model.tags?.first(where: { $0.id == tagID })?.name ?? tagID
     }
 }

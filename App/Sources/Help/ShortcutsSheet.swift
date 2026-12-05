@@ -88,8 +88,9 @@ enum ShortcutsSheet {
         guard !item.keyEquivalent.isEmpty else { return "" }
         let mask = item.keyEquivalentModifierMask
         var text = ""
-        if mask.contains(.option) { text += "⌥" }
+        // Apple's canonical modifier order (and SPEC §6.1's): ⌃⌥⇧⌘.
         if mask.contains(.control) { text += "⌃" }
+        if mask.contains(.option) { text += "⌥" }
         if mask.contains(.shift) { text += "⇧" }
         if mask.contains(.command) { text += "⌘" }
         return text + item.keyEquivalent

@@ -126,6 +126,37 @@ extension MapCommand {
             }
             return .setSide(id: id, side: node.side)
 
+        case .balanceRoots(let roots):
+            // Exact snapshot of every root child's pre-state side: the
+            // free children the forward command pinned return to nil and
+            // pinned ones are re-set to the same value.
+            var restore: [MapCommand] = []
+            for rootID in roots {
+                guard model.nodes[rootID] != nil else {
+                    throw ArborError.commandFailure("missing root \(rootID)")
+                }
+                for childID in model.nodes[rootID]?.children ?? [] {
+                    restore.append(.setSide(id: childID, side: model.nodes[childID]?.side))
+                }
+            }
+            return .group(name: displayName, commands: restore)
+
+        case .sortChildren(let parent, _):
+            guard let node = model.nodes[parent] else {
+                throw ArborError.commandFailure("missing node \(parent)")
+            }
+            return .sortChildren(parent: parent, order: node.children)
+
+        case .resetOffsets(let ids):
+            var restore: [MapCommand] = []
+            for id in ids {
+                guard let node = model.nodes[id] else {
+                    throw ArborError.commandFailure("missing node \(id)")
+                }
+                restore.append(.setOffset(id: id, offset: node.offset))
+            }
+            return .group(name: displayName, commands: restore)
+
         case .setFolded(let id, _):
             guard let node = model.nodes[id] else {
                 throw ArborError.commandFailure("missing node \(id)")

@@ -75,6 +75,10 @@ extension DocumentWindowController {
             #selector(reorderUpAction(_:)), #selector(reorderDownAction(_:)),
             #selector(promoteAction(_:)), #selector(demoteAction(_:)),
             #selector(duplicateAction(_:)), #selector(detachAction(_:)),
+            // F-EDT-11: balance, sort, reset position and pin side all
+            // mutate the model.
+            #selector(balanceMapAction(_:)), #selector(sortChildrenAction(_:)),
+            #selector(resetPositionAction(_:)), #selector(pinSideAction(_:)),
             #selector(toggleFoldAction(_:)), #selector(foldWithSiblingsAction(_:)),
             #selector(unfoldOneLevelAction(_:)), #selector(showLevelsAction(_:)),
             #selector(makeStudyDeckAction(_:)), #selector(setCardPolicyAction(_:)),
