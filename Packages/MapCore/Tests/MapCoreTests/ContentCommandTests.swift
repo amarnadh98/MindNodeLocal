@@ -293,6 +293,13 @@ struct ContentCommandTests {
         #expect(ArborLink.parse("/Users/x/notes.md") != nil)
         #expect(ArborLink.parse("x-arbor://open?doc=d1&node=n2") == .arbor(docID: "d1", nodeID: "n2"))
         #expect(ArborLink.parse("x-arbor://open") == .arbor(docID: nil, nodeID: nil))
+        // The path form MapLibrary's Concept Index writes (F-REL-5).
+        #expect(ArborLink.parse("x-arbor://d1/n2") == .arbor(docID: "d1", nodeID: "n2"))
+        #expect(ArborLink.parse("x-arbor://D1/N2") == .arbor(docID: "D1", nodeID: "N2"))
+        #expect(ArborLink.parse("x-arbor://d1") == .arbor(docID: "d1", nodeID: nil))
+        // A query-form link with only a node keeps the "open" route out
+        // of the docID slot.
+        #expect(ArborLink.parse("x-arbor://open?node=n2") == .arbor(docID: nil, nodeID: "n2"))
 
         #expect(ArborLink.parse("junk://x") == nil)
         #expect(ArborLink.parse("not a url with spaces") == nil)
