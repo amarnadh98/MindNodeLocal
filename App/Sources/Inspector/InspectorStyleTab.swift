@@ -2,18 +2,29 @@ import MapCore
 import MapRender
 import SwiftUI
 
-/// F-STY-2/F-STY-3: the context-aware Style tab. Sections: Node (shape,
-/// fill, border, corner radius, padding, shadow, width), Text (font
-/// size/weight/color, alignment) and Branch (the connector into the
-/// node, ADR-0011 — disabled for a selection that includes a root);
-/// Connection and Boundary are placeholders until those objects exist
-/// (M3). Overridden properties carry the dot + "Reset to theme";
-/// multi-selection edits apply to every selected node in one undo step,
-/// with mixed values shown as such.
+/// F-STY-2/F-STY-3: the context-aware Style tab. The canvas selection
+/// picks the section set: Node (shape, fill, border, corner radius,
+/// padding, shadow, width), Text (font size/weight/color, alignment) and
+/// Branch (the connector into the node, ADR-0011 — disabled for a
+/// selection that includes a root) for a node selection; Label, Color,
+/// Width, Dash, Arrowheads and Curve/Straight for a connection; Fill
+/// Tint, Stroke, Width, Padding and Title for a boundary (F-REL-1/2).
+/// Overridden properties carry the dot + "Reset to theme"; every pick is
+/// one `MapStore` command (one undo step), and multi-selection edits
+/// apply to every selected object.
 struct InspectorStyleTab: View {
     @ObservedObject var model: InspectorModel
 
-    private var palette: [String] {
+    /// The relation text fields' local drafts: a commit (Return) is one
+    /// command, never one per keystroke. Escape and focus loss revert
+    /// the draft to the stored value (the field never shows unsaved
+    /// text); the field bodies live in InspectorStyleTab+Relations.swift.
+    @State var connectionLabel = ""
+    @State var boundaryTitle = ""
+    @FocusState var connectionFieldFocused: Bool
+    @FocusState var boundaryFieldFocused: Bool
+
+    var palette: [String] {
         BuiltInThemes.theme(id: model.themeID).light.palette
     }
 
@@ -22,27 +33,37 @@ struct InspectorStyleTab: View {
     }
 
     var body: some View {
-        if !model.hasSelection {
+        switch model.selectionKind {
+        case .connection:
+            connectionForm
+        case .boundary:
+            boundaryForm
+        case .nodes:
+            nodeForm
+        case .none:
             emptyState
-        } else {
-            Form {
-                nodeSection
-                textSection
-                branchSection
-                widthSection
-                placeholderSections
-            }
-            .formStyle(.grouped)
         }
+    }
+
+    private var nodeForm: some View {
+        Form {
+            nodeSection
+            textSection
+            branchSection
+            widthSection
+        }
+        .formStyle(.grouped)
     }
 
     private var emptyState: some View {
         VStack {
             Spacer()
-            Text("Select a node to style it")
+            Text("Select a node, connection or boundary to style it")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("Select a node to style it")
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .accessibilityLabel("Select a node, connection or boundary to style it")
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -234,17 +255,6 @@ struct InspectorStyleTab: View {
         }
     }
 
-    /// Placeholders until connections and boundaries exist in the
-    /// editor (M3, F-REL-1/F-REL-3) — shown labelled and disabled so the
-    /// context-aware contract is visible.
-    private var placeholderSections: some View {
-        Section("Connection & Boundary") {
-            Text("Connection and boundary styles appear here when those objects can be selected (M3).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
     // MARK: generic rows
 
     /// A picker row: shows the shared value, or "Mixed" when the
@@ -355,7 +365,7 @@ struct InspectorStyleTab: View {
         model.onResetKeys?([key])
     }
 
-    private func recordColor(_ hex: String?) {
+    func recordColor(_ hex: String?) {
         if let hex {
             DocumentPreferences.noteColorPick(hex)
         }

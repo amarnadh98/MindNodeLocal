@@ -6,8 +6,9 @@ import Testing
 /// SPEC §8.4: a fixture-backed migration test for every version step
 /// ever shipped. v1 → v2 back-fills the persistent branch palette index
 /// positionally (ADR-0009) so pre-v2 files keep their on-screen colors.
-/// v2 → v3 only stamps the version: the v3 schema additions
-/// (`MapModel.ai`, `Node.note` editing) are optional.
+/// v2 → v3, v3 → v4 and v4 → v5 only stamp the version: their schema
+/// additions (`MapModel.ai`; the text/width style fields; the boundary
+/// `fillColor`/`padding` overrides) are all optional.
 struct MigrationsTests {
     @Test func v1FixtureMigratesExactlyToTheV2Fixture() throws {
         let v1 = try decodeFixture("map-v1")
@@ -22,8 +23,9 @@ struct MigrationsTests {
         let migrated = try Migrations.migrate(v2, from: 2)
         let v3 = try decodeFixture("map-v3")
         // `migrate` always lands on the current version: the chain is
-        // v2 → v3 (stamp) → v4 (stamp, ADR-0028), so the expected value
-        // is the v3 fixture plus the v4 stamp.
+        // v2 → v3 (stamp) → v4 (stamp, ADR-0028) → v5 (stamp,
+        // ADR-0040), so the expected value is the v3 fixture plus the
+        // current stamp.
         var expected = v3
         expected.formatVersion = ArborFormat.formatVersion
         #expect(migrated == expected)
@@ -38,20 +40,38 @@ struct MigrationsTests {
         let migrated = try Migrations.migrate(v1, from: 1)
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
         // Compose the steps by hand: the result must be identical.
-        let composed = Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1)))
+        let composed = Migrations.v4ToV5(
+            Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1))))
         #expect(migrated == composed)
     }
 
-    @Test func v3FixtureMigratesToV4ByStampingOnly() throws {
-        // v3 → v4 (ADR-0028): the new fields (`NodeStylePatch.fontWeight`
-        // / `fontItalic` / `minWidth`, `ThemePatch.rainbowBranches`) are
-        // optional, so a v3 file migrates to itself plus the version.
+    @Test func v3FixtureMigratesToCurrentByStampingOnly() throws {
+        // v3 → v4 → v5 (ADR-0028, ADR-0040): the new fields are optional,
+        // so a v3 file migrates to itself plus the version stamps.
         let v3 = try decodeFixture("map-v3-ai-policy")
         let migrated = try Migrations.migrate(v3, from: 3)
         var expected = v3
-        expected.formatVersion = 4
+        expected.formatVersion = ArborFormat.formatVersion
         #expect(migrated == expected)
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
+    }
+
+    @Test func v4FixtureMigratesToV5ByStampingOnly() throws {
+        // v4 → v5 (ADR-0040): `ConnectionStyle.fillColor` and `padding`
+        // are optional, so a v4 boundary keeps its old appearance.
+        let v4 = try decodeFixture("map-v4")
+        let migrated = try Migrations.migrate(v4, from: 4)
+        var expected = v4
+        expected.formatVersion = 5
+        #expect(migrated == expected)
+        #expect(migrated.formatVersion == ArborFormat.formatVersion)
+        // The v4 boundary keeps its stored style; only the new optional
+        // fields stay nil (the theme's fill/padding).
+        let style = try #require(migrated.boundaries?.first?.style)
+        #expect(style.color == "#0090FF")
+        #expect(style.width == 2)
+        #expect(style.fillColor == nil)
+        #expect(style.padding == nil)
     }
 
     @Test func migrationIsIdempotent() throws {

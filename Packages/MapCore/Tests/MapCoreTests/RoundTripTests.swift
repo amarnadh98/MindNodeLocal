@@ -72,10 +72,18 @@ import Testing
             Connection(
                 id: UUID().uuidString, from: rootID, to: childID, label: "relates",
                 control: ModelOffset(x: 40, y: 0),
-                style: ConnectionStyle(color: "#8E8E93", width: 1.5, dash: true, arrowheads: .end, lineStyle: .straight)
+                style: ConnectionStyle(
+                    color: "#8E8E93", width: 1.5, dash: true, arrowheads: .both,
+                    lineStyle: .straight, fillColor: "#FFC53D", padding: 20)
             )
         ],
-        boundaries: [Boundary(id: UUID().uuidString, nodes: [childID], title: "Scope")],
+        boundaries: [
+            Boundary(
+                id: UUID().uuidString, nodes: [childID], title: "Scope",
+                style: ConnectionStyle(
+                    color: "#46A758", width: 2, dash: true, lineStyle: .curve,
+                    fillColor: "#FFC53D", padding: 22))
+        ],
         summaries: [Summary(id: UUID().uuidString, parent: rootID, range: [childID, childID], node: childID)],
         tags: [Tag(id: tagID, name: "exam", color: "#E5484D")],
         fieldDefs: [FieldDef(id: "f1", name: "Due", kind: "date")],

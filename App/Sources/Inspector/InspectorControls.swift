@@ -173,7 +173,10 @@ struct OverrideDot: View {
 /// A labeled inspector row with the override dot and per-row reset.
 struct InspectorRow<Control: View>: View {
     let title: String
-    let key: NodeStyleKey
+    /// The node-style key this row edits; nil for relation rows
+    /// (connections and boundaries have no `NodeStyleKey`). Unused by
+    /// the body — the row's identity is its title.
+    var key: NodeStyleKey? = nil
     let overridden: Bool
     let mixed: Bool
     let onReset: () -> Void

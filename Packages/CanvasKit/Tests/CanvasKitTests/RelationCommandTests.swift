@@ -75,6 +75,64 @@ struct RelationCommandTests {
         #expect(edited.connections?.first?.label == "new")
     }
 
+    @Test func stylePicksAreOneCommandEachAndResetToTheTheme() throws {
+        var model = sceneModel()
+        model.connections = [Connection(id: "conn", from: "a", to: "b")]
+        model.boundaries = [Boundary(id: "b1", nodes: ["a"])]
+
+        // A no-op style (same as stored) registers nothing.
+        let connection = try #require(model.connections?.first)
+        #expect(RelationCommands.setConnectionStyle(connection: connection, style: nil) == nil)
+        let boundary = try #require(model.boundaries?.first)
+        #expect(RelationCommands.setBoundaryStyle(boundary: boundary, style: nil) == nil)
+
+        // One connection style pick = one editConnection.
+        let connectionStyle = ConnectionStyle(
+            color: "#E5484D", width: 3, dash: true, arrowheads: .both, lineStyle: .straight)
+        let connectionCommand = try #require(
+            RelationCommands.setConnectionStyle(connection: connection, style: connectionStyle))
+        var edited = model
+        try connectionCommand.apply(to: &edited)
+        #expect(edited.connections?.first?.style == connectionStyle)
+
+        // One boundary style pick = one editBoundary, carrying the v5
+        // fill tint and padding fields.
+        let boundaryStyle = ConnectionStyle(
+            color: "#46A758", width: 2, dash: false, lineStyle: .curve,
+            fillColor: "#FFC53D", padding: 24)
+        let boundaryCommand = try #require(
+            RelationCommands.setBoundaryStyle(boundary: boundary, style: boundaryStyle))
+        var editedBoundary = model
+        try boundaryCommand.apply(to: &editedBoundary)
+        #expect(editedBoundary.boundaries?.first?.style == boundaryStyle)
+        #expect(editedBoundary.boundaries?.first?.style?.padding == 24)
+
+        // The clear path restores the theme.
+        let storedConnection = try #require(edited.connections?.first)
+        let clear = try #require(
+            RelationCommands.setConnectionStyle(connection: storedConnection, style: nil))
+        try clear.apply(to: &edited)
+        #expect(edited.connections?.first?.style == nil)
+    }
+
+    @Test func boundaryTitleCommitsTrimAndClearInOneCommand() throws {
+        let titled = Boundary(id: "b1", nodes: ["a"], title: "same")
+        #expect(RelationCommands.setBoundaryTitle(boundary: titled, title: " same ") == nil)
+        let untitled = Boundary(id: "b1", nodes: ["a"])
+        #expect(RelationCommands.setBoundaryTitle(boundary: untitled, title: "  ") == nil)
+        let renamed = try #require(
+            RelationCommands.setBoundaryTitle(boundary: titled, title: " Scope "))
+        var model = sceneModel()
+        model.boundaries = [titled]
+        try renamed.apply(to: &model)
+        #expect(model.boundaries?.first?.title == "Scope")
+        let storedBoundary = try #require(model.boundaries?.first)
+        let clear = try #require(
+            RelationCommands.setBoundaryTitle(boundary: storedBoundary, title: ""))
+        try clear.apply(to: &model)
+        #expect(model.boundaries?.first?.title == nil)
+    }
+
     @Test func moveHandleAndResetCommandsRoundTrip() throws {
         let connection = Connection(id: "conn", from: "a", to: "b", control: ModelOffset(x: 5, y: 5))
         let anchors = (from: CGPoint(x: 0, y: 0), to: CGPoint(x: 100, y: 40))

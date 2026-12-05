@@ -85,7 +85,17 @@ extension DocumentWindowController {
         return true
     }
 
-    // MARK: boundaries (F-REL-2)
+    /// The ⌫ path's boundary branch (F-REL-2): selected boundaries
+    /// delete as one grouped removal.
+    func deleteBoundarySelection() -> Bool {
+        guard !canvas.selectedBoundaryIDs.isEmpty else { return false }
+        let commands = canvas.selectedBoundaryIDs.sorted().map { MapCommand.removeBoundary(id: $0) }
+        if let grouped = grouped("Delete Boundary", commands) {
+            performRelationCommand(grouped)
+        }
+        canvas.setBoundarySelection([])
+        return true
+    }
 
     /// ⌥⌘G (Insert ▸ Boundary): one grouped-subtree boundary from the
     /// selection. No-op (no command, no undo step) when the selection
@@ -96,6 +106,12 @@ extension DocumentWindowController {
         guard let command = RelationCommands.boundary(selection: selection, in: store.model)
         else { return }
         performRelationCommand(command)
+        // Select the new boundary so its Style controls are one look
+        // away (the same courtesy `createConnection` does).
+        if case .addBoundary(let boundary) = command {
+            canvas.setSelection([])
+            canvas.setBoundarySelection([boundary.id])
+        }
     }
 
     // MARK: summaries (F-REL-3)
@@ -194,9 +210,11 @@ extension DocumentWindowController {
     func validateRelationMenuItem(_ menuItem: NSMenuItem) -> Bool? {
         switch menuItem.action {
         case #selector(deleteSubtreeAction(_:)):
-            // F-REL-1: Delete also works on a selected connection.
+            // F-REL-1/2: Delete also works on a selected connection or
+            // boundary.
             return canvas.isEditing || !canvas.selection.isEmpty
                 || !canvas.selectedConnectionIDs.isEmpty
+                || !canvas.selectedBoundaryIDs.isEmpty
         case #selector(addConnectionAction(_:)):
             // One selection enters ⌘L's connect mode; two connect.
             return canvas.selection.count == 1 || canvas.selection.count == 2

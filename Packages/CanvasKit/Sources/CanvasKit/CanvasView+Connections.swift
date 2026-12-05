@@ -64,6 +64,18 @@ extension CanvasView {
             in: scene.connections)
     }
 
+    /// The boundary whose outline stroke sits under a view point
+    /// (F-REL-2's selectability) — pure geometry through
+    /// `RelationGeometry`. Only the stroke is a hit target, never the
+    /// enclosed area, so a boundary never steals a node click.
+    public func boundaryID(at viewPoint: CGPoint) -> String? {
+        guard let scene else { return nil }
+        return RelationGeometry.boundaryID(
+            at: camera.modelPoint(for: viewPoint),
+            tolerance: RelationGeometry.hitTolerance / camera.scale,
+            in: scene.boundaries)
+    }
+
     /// The connection whose midpoint handle sits under a view point
     /// (only a *selected* connection offers its handle — the selection
     /// is what makes the handle visible/interactive, F-REL-1).
@@ -76,12 +88,42 @@ extension CanvasView {
     }
 
     /// Sets the connection selection (⌘-click toggles), refreshing the
-    /// affected rasters' halos.
+    /// affected rasters' halos. Selecting a connection clears the
+    /// boundary selection (the relation selections are exclusive).
     public func setConnectionSelection(_ ids: Set<String>) {
         selectedConnectionIDs = ids.filter { id in
             scene?.connections.contains { $0.id == id } ?? false
         }
+        if !selectedConnectionIDs.isEmpty {
+            selectedBoundaryIDs = []
+        }
         syncRelationRasters()
+        onRelationSelectionChange?()
+    }
+
+    /// Sets the boundary selection (F-REL-2), refreshing the affected
+    /// rasters' halos. Selecting a boundary clears the connection
+    /// selection.
+    public func setBoundarySelection(_ ids: Set<String>) {
+        selectedBoundaryIDs = ids.filter { id in
+            scene?.boundaries.contains { $0.id == id } ?? false
+        }
+        if !selectedBoundaryIDs.isEmpty {
+            selectedConnectionIDs = []
+        }
+        syncRelationRasters()
+        onRelationSelectionChange?()
+    }
+
+    /// Clears both relation selections (node selections are exclusive
+    /// with them, F-REL-1/2). A no-op when nothing is selected; otherwise
+    /// one halo refresh and one inspector notification.
+    func clearRelationSelection() {
+        guard !selectedConnectionIDs.isEmpty || !selectedBoundaryIDs.isEmpty else { return }
+        selectedConnectionIDs = []
+        selectedBoundaryIDs = []
+        syncRelationRasters()
+        onRelationSelectionChange?()
     }
 
     /// Drops connection ids whose endpoints left the scene.
@@ -92,13 +134,27 @@ extension CanvasView {
         guard valid != selectedConnectionIDs else { return }
         selectedConnectionIDs = valid
         syncRelationRasters()
+        onRelationSelectionChange?()
     }
 
-    /// Re-applies the current scene with the new connection selection —
+    /// Drops boundary ids that fell out of the scene (a deleted
+    /// boundary, or one whose members were removed).
+    public func pruneBoundarySelection() {
+        let valid = selectedBoundaryIDs.filter { id in
+            scene?.boundaries.contains { $0.id == id } ?? false
+        }
+        guard valid != selectedBoundaryIDs else { return }
+        selectedBoundaryIDs = valid
+        syncRelationRasters()
+        onRelationSelectionChange?()
+    }
+
+    /// Re-applies the current scene with the new relation selection —
     /// a selection change is a raster change for the affected overlays
     /// only (the halo), never a rebuild.
     func syncRelationRasters() {
         layerTree.selectedConnections = selectedConnectionIDs
+        layerTree.selectedBoundaries = selectedBoundaryIDs
         layerTree.realizeRelations(
             camera: camera, viewport: bounds.size, backingScale: backingScale)
     }
@@ -146,12 +202,26 @@ extension CanvasView {
                 }
             } else {
                 selectedConnectionIDs = [hit]
+                selectedBoundaryIDs = []
                 setSelection([])
             }
             syncRelationRasters()
+            onRelationSelectionChange?()
             return true
         }
         return false
+    }
+
+    /// A boundary-outline click (F-REL-2): one at a time, exclusive
+    /// with node and connection selections. Returns true when consumed.
+    func handleBoundaryMouseDown(_ point: CGPoint) -> Bool {
+        guard let hit = boundaryID(at: point) else { return false }
+        selectedBoundaryIDs = [hit]
+        selectedConnectionIDs = []
+        setSelection([])
+        syncRelationRasters()
+        onRelationSelectionChange?()
+        return true
     }
 
     /// A defensive seam: the ⌘-flag of the mouse-down event is not
@@ -296,8 +366,15 @@ extension CanvasView {
         else { return }
         let target = first ? connection.fromID : connection.toID
         // The connection stays selected, so ⌃⌘L and ⇧⌘L alternate
-        // between its two endpoints (F-REL-1).
-        setSelection([target])
+        // between its two endpoints (F-REL-1). This is the one
+        // deliberate exception to the exclusive node/relation
+        // selections, so it sets the node selection directly rather
+        // than through `setSelection`, which clears the relation
+        // selection along with the connection's ⌫/inspector context.
+        selection = [target]
+        syncSelectionRings()
+        needsDisplay = true
+        onSelectionChange?(selection)
         scrollSelectionIntoView()
     }
 }

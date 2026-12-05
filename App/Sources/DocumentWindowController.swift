@@ -150,6 +150,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             // camera.
             self?.contextualBar.reposition()
         }
+        canvas.onRelationSelectionChange = { [weak self] in
+            // F-STY-2: a connection/boundary selection drives the
+            // inspector's context-aware Style tab.
+            self?.inspector.refresh()
+            self?.documentToolbar?.validateVisibleItems()
+        }
         canvas.onSelectionChange = { [weak self] ids in
             self?.canvasSelectionDidChange(ids)
             // The inspector's snapshot follows the selection.
@@ -497,6 +503,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             updateScene(preserveCamera: true)
         }
         canvas.pruneSelection()
+        canvas.pruneBoundarySelection()
         outlineController.reloadPreservingSelection()
         // F-TAG-3: the filter bar's document-driven popups (tags,
         // types, saved filters) follow the change.
@@ -685,6 +692,8 @@ extension DocumentWindowController {
         // F-REL-1: ⌫ on a selected connection deletes the connection,
         // not a node.
         if deleteConnectionSelection() { return }
+        // F-REL-2: the same for a selected boundary's outline.
+        if deleteBoundarySelection() { return }
         guard let store, !canvas.selection.isEmpty else { return }
         let ids = topmostSelectedIDs(in: store.model)
         guard !ids.isEmpty else { return }

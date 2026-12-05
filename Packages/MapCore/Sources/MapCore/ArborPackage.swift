@@ -309,6 +309,8 @@ public enum Migrations {
             return v2ToV3(model)
         case 3:
             return v3ToV4(model)
+        case 4:
+            return v4ToV5(model)
         default:
             return model
         }
@@ -355,6 +357,18 @@ public enum Migrations {
     static func v3ToV4(_ model: MapModel) -> MapModel {
         var migrated = model
         migrated.formatVersion = 4
+        return migrated
+    }
+
+    /// v4 → v5: `ConnectionStyle.fillColor` and `ConnectionStyle.padding`
+    /// join the schema for the boundary inspector (F-REL-2, ADR-0040).
+    /// Both are optional and default to `nil` (the theme's value), so
+    /// there is nothing to back-fill: older files decode unchanged and
+    /// keep rendering exactly as before; the step stamps the version so
+    /// the next save writes a v5 file.
+    static func v4ToV5(_ model: MapModel) -> MapModel {
+        var migrated = model
+        migrated.formatVersion = 5
         return migrated
     }
 }

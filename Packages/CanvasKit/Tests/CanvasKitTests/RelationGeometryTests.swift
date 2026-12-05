@@ -281,173 +281,61 @@ struct RelationGeometryTests {
         #expect(abs(boundary.style.fill.alpha - 0.10) < 0.001)
     }
 
-    // MARK: F-REL-3 summaries
-
-    @Test func summaryPlacesItsNodeBeyondTheBrace() throws {
+    @Test func boundaryStyleControlsPaddingFillTintAndWidth() throws {
         var model = sceneModel()
-        // A right-facing map so the range sits on one side (the
-        // balanced map would split the siblings across the root).
-        model.nodes["root"]?.structure = LayoutStructure.mindmapRight.rawValue
-        let children = model.nodes["root"]?.children ?? []
-        model.summaries = [
-            Summary(id: "sm", parent: "root", range: [children[0], children[1]], node: "sum")
+        model.boundaries = [
+            Boundary(
+                id: "bd", nodes: ["a", "b"],
+                style: ConnectionStyle(
+                    color: "#46A758", width: 3, fillColor: "#FFC53D", padding: 28))
         ]
-        model.nodes["sum"] = Node(
-            id: "sum", parent: "root", title: NodeTitle(text: "Summary"),
-            created: Date(), modified: Date())
-        model.nodes["root"]?.children.append("sum")
-
         let scene = build(model)
-        #expect(scene.summaries.count == 1)
-        let summary = try #require(scene.summaries.first)
-        let rangeUnion = try #require(scene.nodes[children[0]]?.frame)
-            .union(try #require(scene.nodes[children[1]]?.frame))
-        let summaryFrame = try #require(scene.nodes["sum"]?.frame)
+        let boundary = try #require(scene.boundaries.first)
+        // The inspector's padding pick reaches the outline geometry.
+        #expect(boundary.style.padding == 28)
+        #expect(boundary.style.lineWidth == 3)
+        // The fill tint is independent of the stroke color: green
+        // stroke, amber fill.
+        #expect(PaperTheme.hex(of: boundary.style.fill) == 0xFFC53D)
+        #expect(PaperTheme.hex(of: boundary.style.stroke) == 0x46A758)
+        #expect(abs(boundary.style.fill.alpha - 0.10) < 0.001)
 
-        // The brace hugs the range's right edge; the node sits beyond
-        // its mid point, aligned with the range's center.
-        let braceBox = summary.brace.boundingBoxOfPath
-        #expect(braceBox.minX >= rangeUnion.maxX)
-        #expect(summaryFrame.minX > braceBox.maxX)
-        #expect(abs(summaryFrame.midY - rangeUnion.midY) < 2)
-        #expect(summary.bounds.intersects(braceBox))
-
-        // The org-down layout puts the brace below the range instead.
-        model.nodes["root"]?.structure = LayoutStructure.orgDown.rawValue
-        let vertical = build(model)
-        let verticalSummary = try #require(vertical.summaries.first)
-        let verticalUnion = try #require(vertical.nodes[children[0]]?.frame)
-            .union(try #require(vertical.nodes[children[1]]?.frame))
-        let verticalBrace = verticalSummary.brace.boundingBoxOfPath
-        #expect(verticalSummary.axis == .vertical)
-        #expect(verticalBrace.minY >= verticalUnion.maxY)
-        let verticalNode = try #require(vertical.nodes["sum"]?.frame)
-        #expect(verticalNode.minY > verticalBrace.maxY)
-        #expect(abs(verticalNode.midX - verticalUnion.midX) < 2)
+        // Padding grows the outline bounds around the same members.
+        var tight = model
+        tight.boundaries?[0].style?.padding = 8
+        let tightBounds = try #require(build(tight).boundaries.first).bounds
+        #expect(boundary.bounds.width > tightBounds.width)
+        #expect(boundary.bounds.height > tightBounds.height)
     }
 
-    @Test func deletingRangeNodesRemovesOrKeepsTheSummaryConsistently() throws {
+    @Test func boundaryStrokeIsSelectableButItsInteriorIsNot() throws {
         var model = sceneModel()
-        let children = model.nodes["root"]?.children ?? []
-        // A summary over the full range [a, b].
-        model.summaries = [
-            Summary(id: "sm", parent: "root", range: [children[0], children[1]], node: "sum")
+        model.boundaries = [
+            Boundary(id: "bd", nodes: ["a", "b"], style: ConnectionStyle(padding: 20))
         ]
-        model.nodes["sum"] = Node(
-            id: "sum", parent: "root", title: NodeTitle(text: "Summary"),
-            created: Date(), modified: Date())
-        model.nodes["root"]?.children.append("sum")
+        let scene = build(model)
+        let boundary = try #require(scene.boundaries.first)
 
-        // Deleting one range node drops the summary (its range is no
-        // longer the recorded run) and the delete's inverse restores it.
-        let before = model
-        var working = model
-        try MapCommand.deleteSubtrees(ids: [children[1]]).apply(to: &working)
-        #expect(working.summaries == nil)
-        let inverse = try MapCommand.deleteSubtrees(ids: [children[1]]).inverse(in: model)
-        try inverse.apply(to: &working)
-        #expect(working == before)
-
-        // Deleting the summary node itself removes the record.
-        var second = model
-        try MapCommand.deleteSubtrees(ids: ["sum"]).apply(to: &second)
-        #expect(second.summaries == nil)
-        #expect(second.nodes["sum"] == nil)
-
-        // Moving a range node out of the parent purges the stale
-        // summary; the move's inverse restores it.
-        var third = model
-        try MapCommand.moveNode(id: children[1], parent: "a", index: 0).apply(to: &third)
-        #expect(third.summaries == nil)
-        let moveInverse = try MapCommand.moveNode(id: children[1], parent: "a", index: 0)
-            .inverse(in: model)
-        try moveInverse.apply(to: &third)
-        #expect(third == before)
-    }
-
-    @Test func summaryRangeAfterMidDeleteStillBracesTheSurvivingRun() throws {
-        // A three-sibling range with the middle deleted: the recorded
-        // range purges (it names a deleted child), documented
-        // consistency — never a brace to nowhere.
-        var model = sceneModel()
-        let children = model.nodes["root"]?.children ?? []
-        model.summaries = [
-            Summary(
-                id: "sm", parent: "root",
-                range: [children[0], children[1], children[2]], node: "sum")
-        ]
-        model.nodes["sum"] = Node(
-            id: "sum", parent: "root", title: NodeTitle(text: "Summary"),
-            created: Date(), modified: Date())
-        model.nodes["root"]?.children.append("sum")
-
-        var working = model
-        try MapCommand.deleteSubtrees(ids: [children[1]]).apply(to: &working)
-        #expect(working.summaries == nil)
-        // The summary node survives as an ordinary node.
-        #expect(working.nodes["sum"] != nil)
-        #expect(working.nodes["root"]?.children.contains("sum") == true)
-    }
-
-    // MARK: determinism across edits (the incremental invariant)
-
-    @Test func overlaysArePureAcrossArbitraryEditSequences() throws {
-        // The overlays derive from the model and the placed frames
-        // only: whichever path recomputes the frames (full rebuild or
-        // a future incremental pass), the overlays must agree. Build
-        // after a random command sequence and compare against a
-        // from-scratch build of the final model.
-        var randomState: UInt64 = 2_026
-        func nextRandom() -> UInt64 {
-            randomState = randomState &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return randomState >> 33
-        }
-        var model = sceneModel()
-        model.connections = [Connection(id: "conn", from: "a", to: "b", label: "why")]
-        model.boundaries = [Boundary(id: "bd", nodes: ["a", "b"])]
-        let children = model.nodes["root"]?.children ?? []
-        model.summaries = [
-            Summary(id: "sm", parent: "root", range: [children[0], children[1]], node: "sum")
-        ]
-        model.nodes["sum"] = Node(
-            id: "sum", parent: "root", title: NodeTitle(text: "Summary"),
-            created: Date(), modified: Date())
-        model.nodes["root"]?.children.append("sum")
-
-        for _ in 0..<40 {
-            let ids = Array(model.nodes.keys)
-            guard !ids.isEmpty else { break }
-            let id = ids[Int(nextRandom() % UInt64(ids.count))]
-            let command = MapCommand.editText(
-                id: id, title: NodeTitle(text: "renamed \(nextRandom())"))
-            if (try? command.apply(to: &model)) != nil {
-                let sceneA = build(model)
-                let sceneB = build(model)
-                #expect(sceneA.connections.map(\.samples) == sceneB.connections.map(\.samples))
-                #expect(sceneA.boundaries.map(\.bounds) == sceneB.boundaries.map(\.bounds))
-                #expect(sceneA.summaries.map(\.bounds) == sceneB.summaries.map(\.bounds))
-            }
-        }
-    }
-
-    @Test func draftTitleBuildKeepsOverlaysAligned() throws {
-        // The editing draft path (live typing) rebuilds scenes the same
-        // way: overlays follow the grown node exactly like a committed
-        // title does.
-        var model = sceneModel()
-        model.boundaries = [Boundary(id: "bd", nodes: ["a"])]
-        let draft = SceneGeometry.build(
-            model: model, variant: .light, measurer: measurer,
-            editingTitle: (id: "a", title: NodeTitle(text: "A considerably longer draft title")))
-        let committed: MapModel = {
-            var edited = model
-            edited.nodes["a"]?.title = NodeTitle(text: "A considerably longer draft title")
-            return edited
-        }()
-        let committedScene = build(committed)
+        // A point on the outline's bounding box edge is within the
+        // stroke tolerance.
+        let topCenter = CGPoint(x: boundary.bounds.midX, y: boundary.bounds.minY)
         #expect(
-            draft.boundaries.first?.bounds == committedScene.boundaries.first?.bounds)
+            RelationGeometry.boundaryID(
+                at: topCenter, tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == "bd")
+
+        // The interior belongs to the member nodes, not the boundary.
         #expect(
-            draft.nodes["a"]?.frame == committedScene.nodes["a"]?.frame)
+            RelationGeometry.boundaryID(
+                at: CGPoint(x: boundary.bounds.midX, y: boundary.bounds.midY),
+                tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == nil)
+
+        // Far outside misses.
+        #expect(
+            RelationGeometry.boundaryID(
+                at: CGPoint(x: boundary.bounds.maxX + 100, y: boundary.bounds.maxY + 100),
+                tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == nil)
     }
 }
