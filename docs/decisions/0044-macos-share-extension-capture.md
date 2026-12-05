@@ -32,16 +32,20 @@ Services menu performs.
 
 ## Decision
 
-1. **The payload travels over a session-scoped named pasteboard.** The
-   extension writes one versioned `StoredShare` (id, destination, title,
-   content, optional PNG bytes) in `ShareTransfer` (MapAutomation) to
+1. **The payload travels over a named pasteboard.** The extension writes
+   one versioned `StoredShare` (id, destination, title, content, optional
+   PNG bytes) in `ShareTransfer` (MapAutomation) to
    `NSPasteboard(name: "com.arbor.share")` under the custom flavour
    `com.arbor.share.payload`, then opens `x-arbor://capture?id=<id>`.
    Named pasteboards are shared between sandboxed processes without an
    entitlement, do not touch the user's general clipboard, and survive
-   the extension process exiting before the app reads. The app's
-   `SharePasteboard.take(id:)` decodes the value, checks the id and
-   clears the channel — one shot, never replayed.
+   the extension process exiting before the app reads. The pasteboard is
+   **not** private to Arbor: any process in the login session can read,
+   write or clear `com.arbor.share` (see the trust model below). The
+   app's `SharePasteboard.take(id:)` decodes the value, checks the id and
+   clears the channel only after a matching id — one shot, never replayed
+   — and a mismatched or undecodable request leaves a real pending share
+   untouched.
 2. **The extension never mutates a document.** `ShareViewController` is a
    small AppKit sheet (optional title, destination, one button). It
    resolves the first supported attachment (image › web URL › text),
@@ -68,12 +72,24 @@ Services menu performs.
    and explains where to choose one (Settings ▸ Integrations). Content is
    never dropped.
 5. **The envelope is versioned and size-capped.** `ShareTransfer`
-   refuses a future version (`unsupportedVersion`) before decoding the
-   payload, and refuses images over 24 MB. The named pasteboard is
-   readable by other processes in the session, so the app treats the
-   value as untrusted input: decode, check the id, validate the URL
-   against `ArborLink`'s http/https allow-list, and only then build a
-   command.
+   refuses a raw value over 48 MB (`transferTooLarge`) *before*
+   `JSONDecoder` runs, then refuses a future version
+   (`unsupportedVersion`) before decoding the payload. An image over
+   24 MB (`maximumImageBytes`) is rejected on the way in and out, and an
+   image on a text/link payload is refused (`unexpectedImage`) so no
+   orphan asset can be created. The app then validates the image itself:
+   it decodes with ImageIO, rejects unreadable bytes, downscales anything
+   over a 4096 px long edge to PNG, and only then stores the
+   content-addressed asset (the node's display size follows the validated
+   pixels, not the envelope's claim).
+
+   **Trust model.** The channel is the same as `x-arbor://add`: any
+   process in the session can write a payload and open the capture URL.
+   The id is *correlation*, not authentication — it connects a request to
+   a payload, so a stale or stray link cannot apply an unrelated share.
+   The app therefore treats the value as untrusted input: decode, check
+   the id, validate the URL against `ArborLink`'s http/https allow-list,
+   and only then build a command.
 
 ## Consequences
 
@@ -90,9 +106,15 @@ Services menu performs.
   (`docs/io/system-integration.md`).
 - The extension has no network access and no telemetry; nothing is
   fetched from a shared URL (SPEC §12). A URL is stored as a link.
-- A second Arbor copy in the same login session shares the channel by
-  name; the id in the capture URL makes a mismatch a readable error
-  rather than a misapplied capture. The channel is cleared on every take.
+- A second Arbor copy — or any other process — in the same login session
+  shares the channel by name; the id in the capture URL makes a mismatch
+  a readable error rather than a misapplied capture, and the channel is
+  cleared only when the matching id is taken. The id correlates, it does
+  not authenticate; the payload is validated as untrusted input.
+- A capture URL delivered during launch is queued until launch and
+  document restoration finish. Applying it earlier would headless-write
+  the Inbox while a restoring `MapDocument` still holds the older model
+  and autosaves over the share.
 
 ## Alternatives considered
 

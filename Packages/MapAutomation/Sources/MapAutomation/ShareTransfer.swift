@@ -4,9 +4,13 @@ import MapCore
 /// The transfer envelope between the Share extension and the app
 /// (SPEC §5.16 F-INT-6). The two processes share no container — an
 /// ad-hoc signed build (SPEC §13 path B) cannot use an app group — so the
-/// extension hands the app one encoded value over a session-scoped named
-/// pasteboard (`com.arbor.share`), then opens `x-arbor://capture?id=`.
-/// The transfer never touches the user's general clipboard (ADR-0044).
+/// extension hands the app one encoded value over a named pasteboard
+/// (`com.arbor.share`), then opens `x-arbor://capture?id=`. The transfer
+/// never touches the user's general clipboard (ADR-0044).
+///
+/// The named pasteboard is readable and writable by *any* process in the
+/// login session, so the value is untrusted input: the id correlates a
+/// request with a payload, it does not authenticate the writer.
 public struct StoredShare: Equatable, Sendable {
     /// The correlation id the capture URL names.
     public let id: String
@@ -23,8 +27,9 @@ public struct StoredShare: Equatable, Sendable {
 
 /// Encoding for the share transfer channel.
 public enum ShareTransfer {
-    /// The session-scoped pasteboard both sides use. Deliberately not the
-    /// general pasteboard: sharing must not clobber the user's clipboard.
+    /// The named pasteboard both sides use. Deliberately not the general
+    /// pasteboard: sharing must not clobber the user's clipboard. Any
+    /// process in the session can read and write it (ADR-0044).
     public static let pasteboardName = "com.arbor.share"
     /// The custom flavour carrying one encoded `StoredShare`.
     public static let payloadType = "com.arbor.share.payload"
@@ -35,10 +40,16 @@ public enum ShareTransfer {
     /// ≤ 2048 px first (F-CNT-2), which keeps ordinary photos well under
     /// this; the cap only stops a pathological PNG.
     public static let maximumImageBytes = 24 * 1024 * 1024
+    /// The largest encoded envelope `decode` will look at. Base64 inflates
+    /// an image by 4/3, so twice the image cap leaves room for the JSON
+    /// wrapper without ever buffering an unbounded value.
+    public static let maximumEncodedBytes = maximumImageBytes * 2
 
     public enum TransferError: Error, Equatable, Sendable {
         case unsupportedVersion(Int)
+        case transferTooLarge(Int)
         case imageTooLarge(Int)
+        case unexpectedImage
         case malformed
     }
 
@@ -58,18 +69,35 @@ public enum ShareTransfer {
     /// Encodes one share. Throws `imageTooLarge` before anything is put
     /// on the channel, so the app never starts a capture it cannot get.
     public static func encode(_ share: StoredShare) throws -> Data {
-        if let image = share.imageData, image.count > maximumImageBytes {
-            throw TransferError.imageTooLarge(image.count)
+        if let image = share.imageData {
+            if image.count > maximumImageBytes {
+                throw TransferError.imageTooLarge(image.count)
+            }
+            // Only an image payload may carry bytes: anything else would
+            // leave an asset nothing references.
+            guard case .image = share.payload.content else {
+                throw TransferError.unexpectedImage
+            }
         }
         let envelope = Envelope(
             version: currentVersion, id: share.id, payload: share.payload, image: share.imageData)
-        return try JSONEncoder().encode(envelope)
+        let data = try JSONEncoder().encode(envelope)
+        guard data.count <= maximumEncodedBytes else {
+            throw TransferError.transferTooLarge(data.count)
+        }
+        return data
     }
 
     /// Decodes one share. The version is checked before the payload is
     /// decoded, so a payload from a newer extension fails with
-    /// `unsupportedVersion` instead of a generic decode error.
+    /// `unsupportedVersion` instead of a generic decode error. The raw
+    /// value is size-capped *before* JSONDecoder runs, and the image
+    /// bytes are re-checked against `maximumImageBytes`, so a hostile
+    /// process on the shared pasteboard cannot force an unbounded decode.
     public static func decode(_ data: Data) throws -> StoredShare {
+        guard data.count <= maximumEncodedBytes else {
+            throw TransferError.transferTooLarge(data.count)
+        }
         let header: Header
         do {
             header = try JSONDecoder().decode(Header.self, from: data)
@@ -85,6 +113,14 @@ public enum ShareTransfer {
             envelope = try JSONDecoder().decode(Envelope.self, from: data)
         } catch {
             throw TransferError.malformed
+        }
+        if let image = envelope.image {
+            guard image.count <= maximumImageBytes else {
+                throw TransferError.imageTooLarge(image.count)
+            }
+            guard case .image = envelope.payload.content else {
+                throw TransferError.unexpectedImage
+            }
         }
         return StoredShare(id: envelope.id, payload: envelope.payload, imageData: envelope.image)
     }

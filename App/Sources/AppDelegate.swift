@@ -16,6 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// reopens it through the AppDelegate+Help extension).
     let welcomeCoordinator = WelcomeCoordinator()
 
+    /// F-INT-6: `capture` URLs arrive before AppKit has finished restoring
+    /// the user's documents. Applying one immediately would headless-write
+    /// the Inbox just before a restoring `MapDocument` autosaves over it,
+    /// so the gate holds them until launch and restoration are done.
+    let shareCaptures = ShareLaunchGate { id in
+        AutomationRouter.shared.openCapture(id: id)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // SPEC §12 / ADR-0021: before anything can construct the
         // updater, register automatic checks OFF for first launch.
@@ -31,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runLaunchTasks()
         // F-ONB-1: once per user, before any document opens.
         welcomeCoordinator.showIfNeeded()
+        // F-INT-6: only now may a launch-time capture be applied.
+        shareCaptures.noteLaunchFinished()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -87,6 +87,17 @@ final class AutomationRouter {
         }
     }
 
+    /// `capture` from a launch-time URL (F-INT-6): same route, with the
+    /// failure surfaced like every other link instead of thrown at the
+    /// AppKit open callback.
+    func openCapture(id: String) {
+        do {
+            try captureShare(id: id)
+        } catch {
+            alertPresenter("The shared item could not be imported: \(error)")
+        }
+    }
+
     /// `capture`: import the Share extension's pending payload through
     /// the normal document paths — never a direct model write.
     func captureShare(id: String) throws {

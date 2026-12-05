@@ -72,8 +72,8 @@ struct OnboardingTests {
         // present, study, capture, style, share).
         let chapters = Set(model.nodes[model.roots[0]]?.children ?? [])
         #expect(chapters.count == 8)
-        // root + 8 chapters + steps (6 + 3 + 3 + 3 + 4 + 3 + 3 + 2).
-        #expect(model.nodes.count == 1 + 8 + 27)
+        // root + 8 chapters + steps (6 + 3 + 3 + 3 + 4 + 4 + 3 + 2).
+        #expect(model.nodes.count == 1 + 8 + 28)
 
         // It passes the same validation every opened package passes.
         let tourURL = FileManager.default.temporaryDirectory.appendingPathComponent(

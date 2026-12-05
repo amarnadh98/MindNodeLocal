@@ -1,8 +1,10 @@
 import AppKit
 import Foundation
+import ImageIO
 import MapAutomation
 import MapCore
 import Testing
+import UniformTypeIdentifiers
 
 @testable import Arbor
 
@@ -46,6 +48,35 @@ struct ShareExtensionTests {
         return url
     }
 
+    /// A real PNG of the requested pixel size: the app now validates the
+    /// bytes it is handed, so a placeholder Data is not enough.
+    private func pngData(width: Int, height: Int) throws -> Data {
+        let context = try #require(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.systemTeal.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try #require(context.makeImage())
+        let output = NSMutableData()
+        let destination = try #require(
+            CGImageDestinationCreateWithData(
+                output, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    private func pixelSize(of png: Data) throws -> [Int] {
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let properties = try #require(
+            CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let width = try #require((properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue)
+        let height = try #require((properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue)
+        return [width, height]
+    }
+
     @Test func captureRouteOpensANewMapFromSharedText() throws {
         let stored = try stage(
             SharePayload(
@@ -61,7 +92,7 @@ struct ShareExtensionTests {
     }
 
     @Test func captureRouteStoresTheImageInTheNewDocument() throws {
-        let png = Data("shared-png-bytes".utf8)
+        let png = try pngData(width: 400, height: 200)
         let stored = try stage(
             SharePayload(
                 destination: .newMap, title: "Diagram",
@@ -153,5 +184,84 @@ struct ShareExtensionTests {
         let taken = try SharePasteboard.take(id: stored.id)
         #expect(taken == stored)
         #expect(SharePasteboard.pasteboard.data(forType: .init(ShareTransfer.payloadType)) == nil)
+    }
+
+    /// Any process in the session can open `x-arbor://capture?id=…`. A
+    /// wrong id must report the mismatch without destroying the share the
+    /// user just staged.
+    @Test func aMismatchedCaptureLeavesThePendingShareIntact() throws {
+        let stored = try stage(
+            SharePayload(destination: .newMap, content: .text("keep me")))
+        #expect(
+            throws: SharePasteboard.ReadError.mismatchedShare(
+                expected: "not-the-id", found: stored.id)
+        ) {
+            _ = try SharePasteboard.take(id: "not-the-id")
+        }
+        #expect(SharePasteboard.pasteboard.data(forType: .init(ShareTransfer.payloadType)) != nil)
+
+        // The real id still finds and consumes it.
+        #expect(try SharePasteboard.take(id: stored.id) == stored)
+        #expect(SharePasteboard.pasteboard.data(forType: .init(ShareTransfer.payloadType)) == nil)
+    }
+
+    /// The app validates the bytes itself: an image over the long-edge
+    /// limit is downscaled before it becomes an asset, whatever the
+    /// envelope claimed.
+    @Test func captureDownscalesAnOversizedImage() throws {
+        let png = try pngData(width: 5000, height: 2500)
+        let stored = try stage(
+            SharePayload(
+                destination: .newMap, title: "Huge",
+                content: .image(pixelSize: [5000, 2500])),
+            imageData: png)
+        try AutomationRouter.shared.apply(.capture(id: stored.id))
+
+        let created = try #require(untitledDocuments(named: "Huge").last)
+        defer { closeWithoutPrompt(created) }
+        let root = try #require(created.model.roots.first)
+        let asset = try #require(created.model.nodes[root]?.image?.asset)
+        let storedData = try #require(created.assetData(asset))
+        #expect(try pixelSize(of: storedData) == [4096, 2048])
+        // The display size follows the validated pixels, not the claim.
+        #expect(created.model.nodes[root]?.image?.size == [320, 160])
+    }
+
+    @Test func captureRejectsUndecodableImageBytes() throws {
+        let stored = StoredShare(
+            payload: SharePayload(destination: .newMap, content: .image(pixelSize: [1, 1])),
+            imageData: Data("not an image".utf8))
+        #expect(throws: ShareImporter.ImportError.imageUnreadable) {
+            try ShareImporter.apply(stored)
+        }
+    }
+
+    /// No orphan assets: a text share carrying bytes is refused before
+    /// anything is written.
+    @Test func captureRejectsImageBytesOnAPlainTextShare() throws {
+        let stored = StoredShare(
+            payload: SharePayload(destination: .newMap, content: .text("hello")),
+            imageData: try pngData(width: 10, height: 10))
+        #expect(throws: ShareImporter.ImportError.imageWithoutImagePayload) {
+            try ShareImporter.apply(stored)
+        }
+    }
+
+    /// A capture URL delivered at launch waits for document restoration
+    /// instead of headless-writing the inbox under a restoring document.
+    @Test func launchTimeCaptureWaitsForRestoration() throws {
+        let stored = try stage(
+            SharePayload(destination: .newMap, title: "Queued share", content: .text("wait")))
+        let url = try #require(ArborURL.captureURL(id: stored.id))
+
+        AppDelegate.shared.application(NSApp, open: [url])
+        #expect(untitledDocuments(named: "Queued share").isEmpty)
+        #expect(AppDelegate.shared.shareCaptures.queue.pending == [stored.id])
+
+        AppDelegate.shared.shareCaptures.queue.markReady()
+        let created = try #require(untitledDocuments(named: "Queued share").last)
+        defer { closeWithoutPrompt(created) }
+        #expect(created.model.nodes[created.model.roots[0]]?.title.text == "wait")
+        #expect(AppDelegate.shared.shareCaptures.queue.pending.isEmpty)
     }
 }

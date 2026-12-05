@@ -229,6 +229,54 @@ struct ShareCaptureTests {
         }
     }
 
+    /// The named pasteboard is writable by any process in the session, so
+    /// decode refuses an unbounded value before JSONDecoder ever runs.
+    @Test func decodeRefusesAnOversizedRawValueBeforeParsing() {
+        let oversized = Data(count: ShareTransfer.maximumEncodedBytes + 1)
+        #expect(
+            throws: ShareTransfer.TransferError.transferTooLarge(
+                ShareTransfer.maximumEncodedBytes + 1)
+        ) {
+            try ShareTransfer.decode(oversized)
+        }
+    }
+
+    @Test func decodeEnforcesTheImageCap() throws {
+        let small = try ShareTransfer.encode(
+            StoredShare(
+                id: "oversized-image",
+                payload: Self.payload(.image(pixelSize: [1, 1])),
+                imageData: Data("png".utf8)))
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: small) as? [String: Any])
+        let oversized = Data(count: ShareTransfer.maximumImageBytes + 1)
+        object["image"] = oversized.base64EncodedString()
+        let forged = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: ShareTransfer.TransferError.imageTooLarge(oversized.count)) {
+            try ShareTransfer.decode(forged)
+        }
+    }
+
+    /// A text or link share never carries bytes: an image on one would be
+    /// an asset nothing references.
+    @Test func imageBytesAreRefusedOnTextAndLinkShares() throws {
+        let textWithImage = StoredShare(
+            payload: Self.payload(.text("hi")), imageData: Data("png".utf8))
+        #expect(throws: ShareTransfer.TransferError.unexpectedImage) {
+            try ShareTransfer.encode(textWithImage)
+        }
+
+        let encoded = try ShareTransfer.encode(
+            StoredShare(id: "text-with-image", payload: Self.payload(.text("hi"))))
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["image"] = Data("png".utf8).base64EncodedString()
+        let forged = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: ShareTransfer.TransferError.unexpectedImage) {
+            try ShareTransfer.decode(forged)
+        }
+    }
+
     // MARK: capture URL
 
     @Test func captureURLCarriesTheId() throws {
