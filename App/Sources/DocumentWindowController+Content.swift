@@ -1,7 +1,6 @@
 import AppKit
 import CanvasKit
 import MapCore
-import os
 
 /// M3 content actions (SPEC §5.4/§5.6/§5.7): notes, links, tasks, tags
 /// — the menu/keyboard surface of F-CNT-1/4, F-TSK-1/2/3/5 and
@@ -159,8 +158,10 @@ extension DocumentWindowController {
             return
         }
         guard let docID else { return }
+        // F-REL-5: another document — the router (assigned by
+        // `MapDocument.makeWindowControllers`) resolves the docID
+        // through the library index, opens the map and selects the node.
         onOpenExternalDocument?(docID, nodeID)
-        contentLog.info("x-arbor link to another document \(docID, privacy: .public) is deferred (F-REL-5 seam)")
     }
 
     // MARK: tags (F-TAG-1/2)
@@ -254,6 +255,3 @@ extension DocumentWindowController {
         perform(command) { [canvas] _ in canvas.selection }
     }
 }
-
-private let contentLog = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "arbor", category: "content")
