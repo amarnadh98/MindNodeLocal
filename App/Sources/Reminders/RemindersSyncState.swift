@@ -1,6 +1,24 @@
 import Foundation
 import MapCore
 
+/// Why a link was detached (ADR-0048). Only `.taskOff` is reversible: the
+/// other two mean "the user's reminder is gone or belongs to another
+/// document", which must never resurrect it.
+enum ReminderDetachReason: String, Codable, Equatable, Sendable {
+    /// The node stopped being a task. Turning it back on re-links (or, if
+    /// the reminder is gone, mints a fresh one).
+    case taskOff
+    /// The reminder was deleted in Reminders: keep the task, never
+    /// recreate the reminder.
+    case reminderGone
+    /// The reminder's deep link names another document or another node:
+    /// the pair is not ours to drive.
+    case foreign
+    /// A copy of the package (duplicate, Save As) that must not share the
+    /// original's reminders.
+    case duplicatedCopy
+}
+
 /// One node's link bookkeeping (F-TSK-4). The durable link itself lives
 /// in `map.json` (`task.reminderID`, part of the v1 schema); this record
 /// holds only the timestamps conflict resolution needs and a `detached`
@@ -18,6 +36,20 @@ struct ReminderNodeRecord: Codable, Equatable, Sendable {
     /// sync, or deleted the reminder remotely). The reminder is left
     /// alone and is not re-imported automatically.
     var detached: Bool
+    /// Why it was detached; nil on a record written before ADR-0048's
+    /// review (a legacy `detached` record is treated as permanent).
+    var detachReason: ReminderDetachReason?
+
+    init(
+        reminderID: String, lastSyncedAt: Date, lastReminderModified: Date?, detached: Bool,
+        detachReason: ReminderDetachReason? = nil
+    ) {
+        self.reminderID = reminderID
+        self.lastSyncedAt = lastSyncedAt
+        self.lastReminderModified = lastReminderModified
+        self.detached = detached
+        self.detachReason = detachReason
+    }
 }
 
 /// The per-document Reminders sync sidecar (`sync/reminders.json`

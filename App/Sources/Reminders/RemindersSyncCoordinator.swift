@@ -7,13 +7,33 @@ import MapCore
 /// permission check and the status the menu, sheet and Settings show.
 ///
 /// The merge itself is `ReminderSyncPlanner` + `ReminderSyncRunner`;
-/// this type only wires them to a `MapDocument` and the clock.
+/// this type only wires them to a `MapDocument` and the clock. Passes are
+/// serialized (one in flight, one queued follow-up), the list lookup is
+/// cached, and EventKit's own change notification is ignored for a short
+/// window after our commit — all ADR-0048.
 @MainActor
 final class RemindersSyncCoordinator {
     private weak var document: MapDocument?
-    private lazy var backend: ReminderStore = EventKitReminderStore()
+    /// The EventKit seam. Injected by the tests; a document that never
+    /// opts in never constructs the real one.
+    private let injectedBackend: ReminderStore?
+    private lazy var defaultBackend: ReminderStore = EventKitReminderStore()
+    private var backend: ReminderStore { injectedBackend ?? defaultBackend }
     private var scheduledTask: Task<Void, Never>?
     private var isObserving = false
+    /// One pass at a time: a trigger that arrives while a pass is
+    /// running queues exactly one follow-up instead of racing it.
+    private var isRunningPass = false
+    private var pendingFollowUp = false
+    /// The next pass follows a Reminders-list change and must move the
+    /// existing links into the new list instead of unlinking them.
+    private var pendingRelink = false
+    /// Nodes removed by an explicit delete command since the last pass:
+    /// the only deletions that mirror into Reminders.
+    private var pendingUserDeletes: Set<String> = []
+    /// When our own EventKit commit happened, so its
+    /// `EKEventStoreChanged` echo is ignored.
+    var lastOwnWriteAt: Date?
 
     /// How long a task edit waits before a pass, so a burst of typing or
     /// a checkbox drag syncs once (F-TSK-4: debounced).
@@ -21,6 +41,16 @@ final class RemindersSyncCoordinator {
     /// Deferral while a node is being edited: try again shortly instead
     /// of overwriting the text.
     var deferredRetryDelay: Duration = .milliseconds(1_500)
+    /// `EKEventStoreChanged` arriving this soon after our own commit is
+    /// our echo, not another app's edit (ADR-0048).
+    var selfChangeWindow: TimeInterval = 2
+    /// How long a `lists()` lookup is reused (the list picker is not a
+    /// per-pass EventKit read on the main actor).
+    var listCacheLifetime: TimeInterval = 60
+
+    private var cachedLists: (lists: [ReminderListRef], at: Date)?
+    /// Injectable clock for the cache window and the self-change guard.
+    var now: () -> Date = Date.init
 
     /// False while the user is typing in a node; the runner withholds
     /// inbound changes rather than fighting the editor.
@@ -35,8 +65,9 @@ final class RemindersSyncCoordinator {
         }
     }
 
-    init(document: MapDocument) {
+    init(document: MapDocument, backend: ReminderStore? = nil) {
         self.document = document
+        self.injectedBackend = backend
     }
 
     // MARK: opt-in state
@@ -106,6 +137,7 @@ final class RemindersSyncCoordinator {
     func stop() {
         scheduledTask?.cancel()
         scheduledTask = nil
+        pendingFollowUp = false
         if isObserving {
             backend.onStoreChanged = nil
             isObserving = false
@@ -124,6 +156,30 @@ final class RemindersSyncCoordinator {
         schedule(after: .zero)
     }
 
+    /// Records the node ids an explicit delete command removed. Only
+    /// these deletions mirror into Reminders (`deleteRemindersWithTasks`);
+    /// undo, revert, an import undo and a reload never do (ADR-0048).
+    func recordUserDelete(_ command: MapCommand) {
+        let ids = Self.deletedNodeIDs(in: command)
+        guard !ids.isEmpty else { return }
+        pendingUserDeletes.formUnion(ids)
+    }
+
+    /// The node ids a delete command removes, groups included. Pure, so
+    /// the rule is testable without a document.
+    static func deletedNodeIDs(in command: MapCommand) -> [String] {
+        switch command {
+        case .deleteSubtrees(let ids):
+            ids
+        case .deleteNodePromotingChildren(let id):
+            [id]
+        case .group(_, let commands):
+            commands.flatMap(deletedNodeIDs(in:))
+        default:
+            []
+        }
+    }
+
     // MARK: permission + lists
 
     func authorization() -> ReminderAuthorization {
@@ -132,6 +188,7 @@ final class RemindersSyncCoordinator {
 
     func requestFullAccess() async -> Bool {
         let granted = await backend.requestFullAccess()
+        invalidateListCache()
         if granted {
             status = .ready(lastSync: state.lastSyncAt)
         } else {
@@ -141,13 +198,33 @@ final class RemindersSyncCoordinator {
     }
 
     func availableLists() async throws -> [ReminderListRef] {
-        try await backend.lists()
+        try await lists(refresh: false)
+    }
+
+    /// The list lookup, reused for `listCacheLifetime` so a sync pass does
+    /// not read every calendar on the main actor (ADR-0048).
+    private func lists(refresh: Bool) async throws -> [ReminderListRef] {
+        if !refresh, let cachedLists,
+            now().timeIntervalSince(cachedLists.at) < listCacheLifetime
+        {
+            return cachedLists.lists
+        }
+        let lists = try await backend.lists()
+        cachedLists = (lists, now())
+        return lists
+    }
+
+    private func invalidateListCache() {
+        cachedLists = nil
     }
 
     // MARK: enable / disable
 
     /// Starts syncing with an existing list or a freshly created one.
     /// Access is requested here and only here — the explicit opt-in.
+    /// Switching lists keeps the links: the first pass moves each one
+    /// into the new list. The Inbox node is created only after every
+    /// earlier step succeeded, so a failure creates nothing.
     @discardableResult
     func enable(
         listChoice: ReminderListChoice,
@@ -167,6 +244,7 @@ final class RemindersSyncCoordinator {
                 status = .permissionDenied
                 return false
             }
+            invalidateListCache()
         default:
             status = .permissionDenied
             return false
@@ -179,6 +257,7 @@ final class RemindersSyncCoordinator {
                 list = existing
             case .new:
                 list = try await backend.createList(named: listTitle)
+                invalidateListCache()
             }
         } catch {
             status = .failed(error.localizedDescription)
@@ -186,12 +265,25 @@ final class RemindersSyncCoordinator {
         }
 
         var next = state
+        let listChanged =
+            next.enabled && next.listIdentifier != nil
+            && next.listIdentifier != list.identifier
         next.enabled = true
         next.listIdentifier = list.identifier
         next.listTitle = list.title
-        next.inboxNodeID = inboxNodeID
         next.deleteRemindersWithTasks = deleteRemindersWithTasks
+        if let inboxNodeID {
+            next.inboxNodeID = inboxNodeID
+        } else if next.inboxNodeID == nil {
+            do {
+                next.inboxNodeID = try createInboxNode()
+            } catch {
+                status = .failed("Could not create the Inbox node: \(error.localizedDescription)")
+                return false
+            }
+        }
         state = next
+        pendingRelink = listChanged
         installObservation()
         status = .ready(lastSync: next.lastSyncAt)
         await runPass()
@@ -230,48 +322,103 @@ final class RemindersSyncCoordinator {
             status = .failed("This document is read-only, so it cannot sync.")
             return
         }
-        switch backend.authorizationStatus() {
-        case .fullAccess:
-            break
-        case .notDetermined:
-            status = .permissionNeeded
-            return
-        default:
-            status = .permissionDenied
+        guard !isRunningPass else {
+            // Serialize: a running pass must finish (it writes the model
+            // and the sidecar) before another one starts. One queued
+            // follow-up covers any number of triggers.
+            pendingFollowUp = true
             return
         }
-        guard let listID = state.listIdentifier else {
-            status = .listMissing
-            return
+        guard let listID = await readyListID() else { return }
+        isRunningPass = true
+        defer {
+            isRunningPass = false
+            if pendingFollowUp, isEnabled {
+                pendingFollowUp = false
+                schedule(after: .zero)
+            }
         }
 
         status = .syncing
         do {
-            let lists = try await backend.lists()
-            guard lists.contains(where: { $0.identifier == listID }) else {
-                status = .listMissing
-                return
-            }
             let reminders = try await backend.reminders(inList: listID)
-            let runner = ReminderSyncRunner(
-                store: document.store,
-                reminderStore: backend,
-                docID: document.model.docID,
-                canApplyInbound: { [weak self] in !(self?.inboundBlocked() ?? false) })
-            let result = await runner.run(state: state, listID: listID, reminders: reminders)
+            let result = await applyPass(document: document, listID: listID, reminders: reminders)
             if result.deferred {
                 status = .ready(lastSync: state.lastSyncAt)
                 schedule(after: deferredRetryDelay)
                 return
             }
-            state = result.state
-            if let failure = result.failure {
-                status = .failed(failure)
-            } else {
-                status = .synced(at: state.lastSyncAt ?? Date(), summary: result.summary)
-            }
+            recordPassResult(result)
         } catch {
             status = .failed(error.localizedDescription)
+        }
+    }
+
+    /// The authorization check and the chosen list, with the status row
+    /// set when the pass cannot run. The cached lookup answers the common
+    /// case; a miss refreshes once so a deleted list is noticed.
+    private func readyListID() async -> String? {
+        switch backend.authorizationStatus() {
+        case .fullAccess:
+            break
+        case .notDetermined:
+            status = .permissionNeeded
+            return nil
+        default:
+            status = .permissionDenied
+            return nil
+        }
+        guard let listID = state.listIdentifier else {
+            status = .listMissing
+            return nil
+        }
+        do {
+            var knownLists = try await lists(refresh: false)
+            if !knownLists.contains(where: { $0.identifier == listID }) {
+                knownLists = try await lists(refresh: true)
+            }
+            guard knownLists.contains(where: { $0.identifier == listID }) else {
+                status = .listMissing
+                return nil
+            }
+            return listID
+        } catch {
+            status = .failed(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func applyPass(
+        document: MapDocument, listID: String, reminders: [ReminderSnapshot]
+    ) async -> ReminderSyncPassResult {
+        let deleted = pendingUserDeletes
+        var runner = ReminderSyncRunner(
+            store: document.store,
+            reminderStore: backend,
+            docID: document.model.docID,
+            canApplyInbound: { [weak self] in !(self?.inboundBlocked() ?? false) })
+        runner.relinkMissingReminders = pendingRelink
+        runner.userDeletedNodeIDs = deleted
+        let result = await runner.run(state: state, listID: listID, reminders: reminders)
+        if !result.deferred {
+            pendingRelink = false
+            pendingUserDeletes.subtract(deleted)
+        }
+        return result
+    }
+
+    private func recordPassResult(_ result: ReminderSyncPassResult) {
+        if result.storeWrites > 0 {
+            // Our own commit will echo `EKEventStoreChanged`.
+            lastOwnWriteAt = now()
+        }
+        if result.changed {
+            state = result.state
+        }
+        if let failure = result.failure {
+            status = .failed(failure)
+        } else {
+            status = .synced(at: state.lastSyncAt ?? Date(), summary: result.summary)
         }
     }
 
@@ -282,8 +429,15 @@ final class RemindersSyncCoordinator {
         isObserving = true
         backend.onStoreChanged = { [weak self] in
             // EventKit changed outside Arbor (another app, iCloud):
-            // debounce exactly like a local edit.
-            self?.schedule()
+            // debounce exactly like a local edit. Our own writes echo
+            // here too, and rescheduling for them would loop.
+            guard let self else { return }
+            if let written = self.lastOwnWriteAt,
+                self.now().timeIntervalSince(written) < self.selfChangeWindow
+            {
+                return
+            }
+            self.schedule()
         }
     }
 }

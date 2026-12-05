@@ -70,11 +70,23 @@ The choice and its `EKCalendar.calendarIdentifier` are stored in the sidecar.
 If the list disappears, sync reports "The Reminders list no longer exists" and
 asks for another; it never silently creates a replacement list.
 
+**Switching lists moves the links, it does not strand them.** `enable` notices
+that the stored list identifier changed and marks the next pass `relink`: a
+node whose reminder is not in the new list is re-attached to an unclaimed
+reminder that already carries its deep link (or, failing that, a URL-less
+reminder with the same title) — otherwise the reminder is recreated in the new
+list from the node's content and the node's link is rewritten to the new
+identifier. The old list's reminder is left alone (it is the user's), nothing
+is tombstoned, and no task is unlinked or imported as a duplicate. The same
+"adopt, don't duplicate" rule keeps a re-created list from doubling the map.
+
 New reminders found in the list become children of a configurable **Inbox**
 node. The sheet defaults to creating a level-1 "Inbox" node (one undoable
 `addChild`, named "Add Inbox Node") under the first root, or a root when the
-map has none. If that node is later deleted, the fallback is the first root
-for that pass; the sheet lets the user pick another node.
+map has none. **The Inbox is created by `enable` itself, after the permission,
+list and state steps succeeded**, so a failed opt-in leaves the map untouched;
+a nil choice means "create one". If that node is later deleted, the fallback is
+the first root for that pass; the sheet lets the user pick another node.
 
 ### 3. Mapping
 
@@ -110,16 +122,30 @@ so a timestamp-only EventKit touch does not rewrite an unchanged node.
 
 - **Reminder deleted in Reminders** → the node keeps its task and fields; only
   `task.reminderID` is cleared. Its sidecar record is kept with
-  `detached: true` so the next pass does not recreate the reminder. Undo of
-  that unlink is respected: a detached record never re-links automatically.
+  `detached: true` and `detachReason: "reminderGone"` so the next pass does not
+  recreate the reminder.
 - **Task deleted locally** → by default the reminder is **left in the list**
   and the pair's reminder identifier is tombstoned for 60 days so it is not
   re-imported as a new node. The sheet's opt-in
   `deleteRemindersWithTasks` instead deletes the reminder (one EventKit
   deletion; not undoable). A failed delete also leaves a tombstone, never a
   duplicate import.
-- **Task turned off** (`task = nil`) or the link cleared by undo → the record
-  stays `detached`; the reminder is neither deleted nor re-imported.
+- **Only an explicit delete command mirrors into Reminders.** The coordinator
+  records the node ids of a forward `deleteSubtrees`/`deleteNodePromotingChildren`
+  (groups included) and the planner forgets — and, if opted in, deletes — only
+  those records. Undo, redo, revert, an import undo and a reload therefore
+  never delete a reminder: the record simply waits for the node to come back,
+  and a redo re-links it.
+- **Task turned off** (`task = nil`) → the record stays detached
+  (`detachReason: "taskOff"`); the reminder is neither deleted nor re-imported.
+  **Turning the task back on relinks it**: the same reminder when it still
+  exists, otherwise the record is dropped and the task earns a fresh reminder
+  in that same pass. The same repair covers **undo of a link assignment** (a
+  record whose link vanished under it): no dead record is left behind.
+- **A reminder whose deep link names another document or node** is never
+  merged, adopted or driven. The node's link is dropped and its record is
+  marked `detachReason: "foreign"`, so a copied map cannot fight the original
+  over one reminder.
 - Turning sync off keeps the mapping, records and tombstones, so turning it
   back on does not resurrect deleted items and does not duplicate the
   reminders already in the list.
@@ -145,8 +171,16 @@ exists, otherwise they are added at the top level instead of failing the group.
   granted, one pass runs; otherwise only a status row is shown. Opening a
   document never prompts.
 - **Task edits**: every `MapStore` change schedules a pass debounced by 700 ms.
-- **`EKEventStoreChanged`**: debounced the same way.
+- **`EKEventStoreChanged`**: debounced the same way, except that the echo of
+  our own commit is ignored for a 2 s window (see §9).
 - **Retry**: a deferred pass retries in 1.5 s until the editing session ends.
+- **Serialized**: one pass runs at a time. A trigger (manual Sync Now, a task
+  edit, an EventKit change) that arrives mid-pass queues exactly one follow-up
+  instead of starting a second pass, so two passes can never interleave their
+  sidecar writes.
+- **List lookup is cached** for 60 s (`lists()` is not re-read on the main
+  actor for every pass); a pass whose list is absent from the cache refreshes
+  once and then reports "The Reminders list no longer exists".
 
 Full Reminders access is requested only from (a) the sync sheet's explicit
 opt-in and (b) Settings ▸ Integrations' "Allow Access…". The app declares
@@ -166,7 +200,53 @@ user already configured.
 against a fake store in hosted tests: mapping both directions, last-writer
 conflicts, reminder and task deletions, tombstone suppression, the Inbox
 import, the deep-link re-attach, one-undo-step application and the
-editing-deferral path.
+editing-deferral path. `MapDocument.remindersBackendOverride` injects the fake
+into a document's real coordinator, so the lifecycle itself (list switching,
+pass serialization, the notification echo, Inbox creation) is tested too.
+
+### 9. One reminder, one node, one document — and an idle pass is free
+
+The first implementation let two nodes (or two documents) claim one
+`reminderID`. Each wrote the reminder, EventKit echoed `EKEventStoreChanged`,
+the other side re-read it and wrote back: an endless EventKit-write and
+document-dirtying loop. The rules that make repeated passes stable:
+
+- **Duplicates and pastes never inherit a link.** `MapCommand.duplicate` and
+  `MapIO.PasteboardParser.insertCommand` clear `task.reminderID` on every
+  copied node — a copy is a new task that earns its own reminder.
+- **A pass dedupes links.** Linked nodes are ranked record-owner first, then
+  oldest, then id; the first keeps the reminder and every later claimant is
+  unlinked (and gets its own reminder on the following pass). The keeper's
+  reminder is never rewritten on behalf of the copy.
+- **Deep links are authoritative for ownership.** A reminder whose
+  `x-arbor://open?doc=…&node=…` names another document (or another node) is
+  never merged with this node; the node is unlinked and permanently detached.
+  A reminder that names one of this document's nodes is also never imported as
+  a new node, so a stale link cannot duplicate a task.
+- **A duplicated package opens detached.** A copy of a map carries the
+  original's docID, links and sidecar. On open, `MapDocument` detects a live
+  document that already owns that docID, mints a fresh docID, strips every
+  `task.reminderID` and clears the sidecar (sync off, no records); Library ▸
+  Duplicate does the same to the copy on disk (reusing the package wrapper so
+  assets and review logs survive). Turning sync on in the copy is the explicit
+  opt-in that creates fresh reminders — it can never drive the original's.
+- **An idle pass changes nothing.** A pass with no EventKit write and no map
+  change returns a byte-identical sidecar: no `lastSyncAt` bump, no
+  document-dirtying autosave. Equal-content pairs only refresh the remembered
+  reminder timestamp when it actually differs. Without this every 700 ms
+  debounce would mark an untouched map edited.
+- **Our own writes do not re-trigger us.** The runner reports how many
+  EventKit writes it performed; the coordinator ignores `EKEventStoreChanged`
+  for a 2 s window after such a commit. A change after the window is another
+  app's edit and syncs normally.
+
+Regression tests (`RemindersSyncTests` + the stability extension) cover: a
+duplicated task settling after two passes with zero further writes, a foreign
+deep link never driving the reminder, an idle pass leaving the sidecar alone, a
+list switch recreating and re-attaching links, off→on relinking, undo of a
+link repairing itself, an undone paste never deleting a reminder, the delete
+command extraction, the detached-copy reset, one-pass-at-a-time
+serialization, the cached list lookup, and the self-echo guard.
 
 ## Alternatives rejected
 

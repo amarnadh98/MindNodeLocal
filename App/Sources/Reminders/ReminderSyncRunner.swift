@@ -17,6 +17,14 @@ struct ReminderSyncPassResult: Equatable {
     var deferred: Bool
     /// A non-fatal failure (one Reminders operation or the apply failed).
     var failure: String?
+    /// How many EventKit writes this pass performed. The coordinator uses
+    /// it to ignore the `EKEventStoreChanged` notification our own commit
+    /// causes (ADR-0048).
+    var storeWrites = 0
+    /// True when the pass changed the map or the reminder store. A false
+    /// value leaves the document's sidecar untouched (no dirtying, no
+    /// `lastSyncAt` bump).
+    var changed = false
 }
 
 /// Applies a `ReminderSyncPlan` to a `MapStore` and a `ReminderStore`.
@@ -33,12 +41,20 @@ struct ReminderSyncRunner {
     /// False while the canvas is editing; the pass is deferred rather
     /// than overwriting the text being typed.
     var canApplyInbound: () -> Bool = { true }
+    /// The list changed (or the caller wants stale links moved).
+    var relinkMissingReminders = false
+    /// Node ids deleted by an explicit user command since the last pass.
+    var userDeletedNodeIDs: Set<String> = []
 
     func run(
         state: RemindersSyncState, listID: String, reminders: [ReminderSnapshot]
     ) async -> ReminderSyncPassResult {
+        let options = ReminderSyncOptions(
+            relinkMissingReminders: relinkMissingReminders,
+            userDeletedNodeIDs: userDeletedNodeIDs)
         let plan = ReminderSyncPlanner.plan(
-            model: store.model, docID: docID, state: state, reminders: reminders, now: now())
+            model: store.model, docID: docID, state: state, reminders: reminders,
+            options: options, now: now())
 
         guard !plan.hasMapChanges || canApplyInbound() else {
             return ReminderSyncPassResult(
@@ -49,8 +65,10 @@ struct ReminderSyncRunner {
         var newState = plan.state
         var summary = plan.summary
         var created: [String: ReminderSnapshot] = [:]
+        var storeWrites = 0
         let writeFailure = await applyWrites(
-            plan.writes, listID: listID, state: &newState, summary: &summary, created: &created)
+            plan.writes, listID: listID, state: &newState, summary: &summary,
+            created: &created, storeWrites: &storeWrites)
 
         var appliedNodeIDs: Set<String> = []
         var mergedNodeIDs: Set<String> = []
@@ -67,12 +85,18 @@ struct ReminderSyncRunner {
         let apply = perform(
             commands, state: &newState, appliedNodeIDs: appliedNodeIDs,
             records: inboundRecords)
-        if newState.lastSyncAt == nil || apply.applied || newState != state {
+        let changed =
+            apply.applied || storeWrites > 0 || plan.hasMapChanges || newState != plan.state
+        // Only a pass that did something stamps the sidecar: an idle pass
+        // must not dirty the document or bump `lastSyncAt` (ADR-0048), or
+        // every debounce tick would mark an untouched map edited.
+        if changed {
             newState.lastSyncAt = now()
         }
         return ReminderSyncPassResult(
             state: newState, summary: summary, command: apply.command, applied: apply.applied,
-            deferred: false, failure: writeFailure ?? apply.failure)
+            deferred: false, failure: writeFailure ?? apply.failure, storeWrites: storeWrites,
+            changed: changed)
     }
 
     private struct ApplyOutcome {
@@ -86,12 +110,13 @@ struct ReminderSyncRunner {
     private func applyWrites(
         _ writes: [ReminderWrite], listID: String,
         state: inout RemindersSyncState, summary: inout ReminderSyncSummary,
-        created: inout [String: ReminderSnapshot]
+        created: inout [String: ReminderSnapshot], storeWrites: inout Int
     ) async -> String? {
         var failure: String?
         for write in writes {
             do {
                 try await apply(write, listID: listID, state: &state, created: &created)
+                storeWrites += 1
             } catch {
                 failure = failure ?? "Reminders: \(error.localizedDescription)"
                 discount(write, summary: &summary, state: &state)
@@ -215,8 +240,11 @@ struct ReminderSyncRunner {
         for link in plan.links.sorted(by: { $0.nodeID < $1.nodeID }) {
             guard !mergedNodeIDs.contains(link.nodeID) else { continue }
             guard let reminderID = link.reminderID ?? created[link.nodeID]?.identifier,
-                var task = store.model.nodes[link.nodeID]?.task,
-                task.reminderID == nil
+                var task = store.model.nodes[link.nodeID]?.task
+            else { continue }
+            // A created reminder (or a list move) rewrites an existing,
+            // now-stale identifier; a plain assignment only fills a gap.
+            guard task.reminderID == nil || link.replaceExisting || created[link.nodeID] != nil
             else { continue }
             task.reminderID = reminderID
             commands.append(.setTaskValue(id: link.nodeID, task: task))
@@ -233,7 +261,9 @@ struct ReminderSyncRunner {
         state: inout RemindersSyncState
     ) {
         guard var record = state.nodes[nodeID] else { return }
+        record.reminderID = reminderID
         record.detached = false
+        record.detachReason = nil
         if let snapshot { record.lastReminderModified = snapshot.lastModified }
         state.nodes[nodeID] = record
     }

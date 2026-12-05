@@ -15,9 +15,18 @@ final class FakeReminderStore: ReminderStore {
     var grantAccess = true
     var listRefs = [ReminderListRef(identifier: "L1", title: "Work")]
     var items: [String: ReminderSnapshot] = [:]
+    /// When set, `reminders(inList:)` answers from these ids per list, so
+    /// a test can model two lists that do not share reminders.
+    var itemsByList: [String: Set<String>]?
+    /// Suspends the next fetch so a test can hold a pass mid-flight.
+    var fetchGate: (() async -> Void)?
+    var listsCount = 0
+    var activeFetches = 0
+    var maxActiveFetches = 0
     var createCount = 0
     var updateCount = 0
     var deleteCount = 0
+    var fetchCount = 0
     var lastCreatedDraft: ReminderDraft?
     var onStoreChanged: (@MainActor () -> Void)?
     var clock: () -> Date
@@ -35,7 +44,10 @@ final class FakeReminderStore: ReminderStore {
         return grantAccess
     }
 
-    func lists() async throws -> [ReminderListRef] { listRefs }
+    func lists() async throws -> [ReminderListRef] {
+        listsCount += 1
+        return listRefs
+    }
 
     func createList(named title: String) async throws -> ReminderListRef {
         let list = ReminderListRef(identifier: "L\(listRefs.count + 1)", title: title)
@@ -44,13 +56,26 @@ final class FakeReminderStore: ReminderStore {
     }
 
     func reminders(inList listID: String) async throws -> [ReminderSnapshot] {
-        items.values.sorted { $0.identifier < $1.identifier }
+        fetchCount += 1
+        activeFetches += 1
+        maxActiveFetches = max(maxActiveFetches, activeFetches)
+        defer { activeFetches -= 1 }
+        if let fetchGate { await fetchGate() }
+        guard let itemsByList else {
+            return items.values.sorted { $0.identifier < $1.identifier }
+        }
+        let ids = itemsByList[listID] ?? []
+        return items.values.filter { ids.contains($0.identifier) }
+            .sorted { $0.identifier < $1.identifier }
     }
 
     func createReminder(_ draft: ReminderDraft, inList listID: String) async throws -> ReminderSnapshot {
         let snapshot = makeSnapshot(id: "R\(nextID)", draft: draft, modified: clock())
         nextID += 1
         items[snapshot.identifier] = snapshot
+        if itemsByList != nil {
+            itemsByList?[listID, default: []].insert(snapshot.identifier)
+        }
         createCount += 1
         lastCreatedDraft = draft
         return snapshot
@@ -261,8 +286,9 @@ struct RemindersSyncTests {
             nodes: ["GONE": record(syncedAt: base, reminderModified: base)],
             deleteReminders: false)
 
-        let result = await runner(store: store, fake: fake, now: { clock.date })
-            .run(state: syncState, listID: "L1", reminders: [fake.snapshot("R1")!])
+        let result = await runner(
+            store: store, fake: fake, userDeleted: ["GONE"], now: { clock.date }
+        ).run(state: syncState, listID: "L1", reminders: [fake.snapshot("R1")!])
 
         #expect(fake.deleteCount == 0)
         #expect(fake.snapshot("R1") != nil, "the reminder is the user's, not ours to delete")
@@ -283,8 +309,9 @@ struct RemindersSyncTests {
             nodes: ["GONE": record(syncedAt: base, reminderModified: base)],
             deleteReminders: true)
 
-        let result = await runner(store: store, fake: fake, now: { clock.date })
-            .run(state: syncState, listID: "L1", reminders: [fake.snapshot("R1")!])
+        let result = await runner(
+            store: store, fake: fake, userDeleted: ["GONE"], now: { clock.date }
+        ).run(state: syncState, listID: "L1", reminders: [fake.snapshot("R1")!])
 
         #expect(fake.deleteCount == 1)
         #expect(fake.snapshot("R1") == nil)

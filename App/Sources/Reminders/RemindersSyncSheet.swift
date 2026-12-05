@@ -345,23 +345,15 @@ extension RemindersSyncSheetController {
         }
         setBusy(true)
         Task {
-            var inboxID = selectedInboxID
-            if inboxID == nil {
-                do {
-                    inboxID = try coordinator.createInboxNode()
-                } catch {
-                    statusLabel.stringValue = "Could not create the Inbox node: \(error.localizedDescription)"
-                    statusLabel.textColor = .systemRed
-                    setBusy(false)
-                    return
-                }
-            }
+            // The Inbox node is created by `enable` itself, after the
+            // permission and list steps succeeded — a failed opt-in must
+            // leave the map untouched (ADR-0048).
             let choice = selectedList
             let deleteReminders = deleteCheckbox.state == .on
             let listTitle = coordinator.documentName
             let ok = await coordinator.enable(
                 listChoice: choice,
-                inboxNodeID: inboxID,
+                inboxNodeID: selectedInboxID,
                 deleteRemindersWithTasks: deleteReminders,
                 listTitle: listTitle)
             setBusy(false)

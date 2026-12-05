@@ -349,7 +349,10 @@ public indirect enum MapCommand: Sendable, Equatable {
     /// the next sibling (or next root). The returned `insertSubtrees`
     /// command's inverse deletes the copy. The copy gets fresh timestamps
     /// and no inherited review state — a duplicate is a new node, not a
-    /// clone of the original's study history.
+    /// clone of the original's study history. It also drops any Reminders
+    /// link (`task.reminderID`, ADR-0048): two nodes claiming one reminder
+    /// would ping-pong every sync pass, so the copy is a new task that
+    /// earns its own reminder on the next pass.
     public static func duplicate(id: String, in model: MapModel) throws -> MapCommand {
         guard let node = model.nodes[id] else {
             throw ArborError.commandFailure("missing node \(id)")
@@ -364,6 +367,10 @@ public indirect enum MapCommand: Sendable, Equatable {
             snapshot.parent = parent
             snapshot.created = now
             snapshot.modified = now
+            // A copied link would make two nodes fight over one reminder.
+            if snapshot.task?.reminderID != nil {
+                snapshot.task?.reminderID = nil
+            }
             if var study = snapshot.study {
                 // A duplicate is a new node, not a clone of the study
                 // history: the whole scheduling state goes (ADR-0015).

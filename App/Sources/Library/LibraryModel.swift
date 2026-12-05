@@ -207,11 +207,24 @@ final class LibraryModel: ObservableObject {
         }
         do {
             try FileManager.default.copyItem(at: source, to: target)
-            try? await service.database.indexPackage(at: target)
-            statusMessage = "Duplicated as \(target.deletingPathExtension().lastPathComponent)"
         } catch {
+            try? FileManager.default.removeItem(at: target)
             statusMessage = "Couldn't duplicate: \(error.localizedDescription)"
+            await reload()
+            return
         }
+        // A copied package keeps the original's docID and Reminders links;
+        // give it its own identity so the two can never drive one reminder
+        // (ADR-0048). The copy already exists — a rewrite failure must not
+        // destroy it.
+        var warning: String?
+        do {
+            try RemindersSyncCopy.detachPackage(at: target)
+        } catch {
+            warning = "Duplicated, but its sync identity could not be reset: \(error.localizedDescription)"
+        }
+        try? await service.database.indexPackage(at: target)
+        statusMessage = warning ?? "Duplicated as \(target.deletingPathExtension().lastPathComponent)"
         await reload()
     }
 

@@ -2,6 +2,7 @@ import AppKit
 import CanvasKit
 import Foundation
 import MapCore
+import Testing
 
 @testable import Arbor
 
@@ -84,22 +85,47 @@ extension RemindersSyncTests {
     }
 
     func record(
-        _ reminderID: String = "R1", syncedAt: Date, reminderModified: Date?
+        _ reminderID: String = "R1", syncedAt: Date, reminderModified: Date?,
+        detached: Bool = false, reason: ReminderDetachReason? = nil
     ) -> ReminderNodeRecord {
         ReminderNodeRecord(
             reminderID: reminderID, lastSyncedAt: syncedAt,
-            lastReminderModified: reminderModified, detached: false)
+            lastReminderModified: reminderModified, detached: detached, detachReason: reason)
     }
 
     func runner(
         store: MapStore,
         fake: FakeReminderStore,
         canApplyInbound: @escaping () -> Bool = { true },
+        relink: Bool = false,
+        userDeleted: Set<String> = [],
         now: @escaping () -> Date
     ) -> ReminderSyncRunner {
         ReminderSyncRunner(
             store: store, reminderStore: fake, docID: Self.docID,
-            now: now, canApplyInbound: canApplyInbound)
+            now: now, canApplyInbound: canApplyInbound,
+            relinkMissingReminders: relink, userDeletedNodeIDs: userDeleted)
+    }
+
+    /// An untitled document whose coordinator runs against `backend`
+    /// (the seam is read once, before the coordinator exists).
+    func makeTestDocument(backend: FakeReminderStore) throws -> MapDocument {
+        let document = try #require(
+            try NSDocumentController.shared.makeUntitledDocument(ofType: AppIdentity.documentUTI)
+                as? MapDocument)
+        document.remindersBackendOverride = backend
+        return document
+    }
+
+    /// Yields the main actor until `condition` holds (or gives up), so a
+    /// test can await the coordinator's own scheduled pass.
+    func waitFor(
+        _ condition: @MainActor () -> Bool, iterations: Int = 5_000
+    ) async {
+        for _ in 0..<iterations {
+            if condition() { return }
+            await Task.yield()
+        }
     }
 
     func remote(

@@ -47,8 +47,15 @@ final class MapDocument: NSDocument {
     }
 
     /// The document's Reminders coordinator (F-TSK-4). Created lazily:
-    /// a document that never opts in never touches EventKit.
-    lazy var remindersSync = RemindersSyncCoordinator(document: self)
+    /// a document that never opts in never touches EventKit. Reads
+    /// `remindersBackendOverride` at first access (the test seam).
+    lazy var remindersSync = RemindersSyncCoordinator(
+        document: self, backend: remindersBackendOverride)
+
+    /// The EventKit backend the document's coordinator uses; nil means the
+    /// real `EventKitReminderStore`. Tests set it before the first access
+    /// to the coordinator, so the whole lifecycle runs against a fake.
+    var remindersBackendOverride: ReminderStore?
 
     /// The FSRS scheduler at the document's desired retention
     /// (`studySettings`, default 0.9 per F-STD-3).
@@ -168,18 +175,29 @@ final class MapDocument: NSDocument {
             }
             repairedSomething = !repaired.applied.isEmpty
         }
+        // A duplicated package (File ▸ Duplicate, Library ▸ Duplicate,
+        // Save As of a still-open map) carries the original's docID and
+        // reminder links. Two live documents driving one reminder would
+        // rewrite each other forever, so the copy opens detached
+        // (ADR-0048).
+        var sidecar = RemindersSyncCodec.decode(contents.remindersSyncData)
         meta = contents.meta
         packageWrapper = fileWrapper
         // AppKit reads documents on the main thread (concurrent document
         // reading is off), so the hand-off to the main-actor store is safe.
         MainActor.assumeIsolated {
+            if Self.hasLiveDocument(withDocID: loaded.docID, otherThan: self) {
+                loaded = RemindersSyncCopy.detachedModel(loaded)
+                sidecar = RemindersSyncCopy.detachedState(sidecar)
+                repairedSomething = true
+            }
             // The review log rides in the package (SPEC §8.1); a truncated
             // tail is the log's normal interrupted-append failure and is
             // tolerated by the codec.
             reviewLog = Self.decodeReviewLog(contents.studyLogData)
             // F-TSK-4: the Reminders sidecar rides in the package; a
             // missing or unreadable one reads as "never opted in".
-            remindersSyncStateStorage = RemindersSyncCodec.decode(contents.remindersSyncData)
+            remindersSyncStateStorage = sidecar
             isReadOnlyFormat = newerFormat
             store.replaceModel(loaded)
             store.isReadOnly = newerFormat
@@ -188,6 +206,10 @@ final class MapDocument: NSDocument {
             }
         }
     }
+
+    /// True when another open document already owns `docID` — the signal
+    /// that this package is a copy of that live document. `+Copies` keeps
+    /// it outside the class body so the type stays within the lint budget.
 
     /// True when the document came from a newer app version's package
     /// (F-DOC-4): the store is read-only and the window shows a banner.
@@ -444,6 +466,11 @@ final class MapDocument: NSDocument {
             // (ADR-0015).
             updateChangeCount(.changeDone)
         }
+        // Only an explicit delete command mirrors into Reminders; undo,
+        // redo, a revert and an import undo never do (ADR-0048).
+        if case .perform(let command) = origin {
+            remindersSync.recordUserDelete(command)
+        }
         for case let controller as DocumentWindowController in windowControllers {
             controller.modelDidChange(origin: origin)
         }
@@ -591,3 +618,19 @@ final class MapDocument: NSDocument {
 
 private let packageLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "arbor", category: "document")
+
+// MARK: copied packages (F-TSK-4, ADR-0048)
+
+extension MapDocument {
+    /// True when another open document already owns `docID` — the signal
+    /// that this package is a copy of that live document, so it must open
+    /// detached from that document's reminders.
+    static func hasLiveDocument(
+        withDocID docID: String, otherThan document: MapDocument
+    ) -> Bool {
+        NSDocumentController.shared.documents.contains { other in
+            guard let map = other as? MapDocument, map !== document else { return false }
+            return map.model.docID == docID
+        }
+    }
+}
