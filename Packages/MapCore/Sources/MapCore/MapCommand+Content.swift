@@ -38,10 +38,51 @@ extension MapCommand {
     /// F-TSK-2 ring click: completes (or, ⌥-clicked, reopens) every
     /// leaf task in `id`'s subtree — one grouped undo step. Nil when
     /// the subtree holds no leaf tasks (no phantom undo step).
-    public static func setLeafTasksDone(parent id: String, done: Bool, in model: MapModel) -> MapCommand? {
+    public static func setLeafTasksDone(
+        parent id: String, done: Bool, now: Date = Date(), in model: MapModel
+    ) -> MapCommand? {
         let leaves = TaskProgress.leafTaskIDs(of: id, in: model)
         guard !leaves.isEmpty else { return nil }
-        return .setTaskDone(ids: leaves, done: done)
+        return completeOrReopen(ids: leaves, done: done, now: now, in: model)
+    }
+
+    /// F-TSK-3 completion: completing an OPEN task advances a repeating
+    /// task's due date to its next occurrence and leaves it open; a
+    /// non-repeating task flips `done` (F-TSK-1). Reopening never
+    /// advances. One command — grouped when the selection mixes both
+    /// kinds — with an exact inverse per part (`.setTaskValue` and
+    /// `.setTaskDone` both snapshot the pre-state). Nil (no phantom undo
+    /// step) when `ids` holds no task or every one is already in the
+    /// requested state.
+    public static func completeOrReopen(
+        ids: [String], done: Bool, now: Date, in model: MapModel
+    ) -> MapCommand? {
+        var commands: [MapCommand] = []
+        for id in ids.sorted() {
+            guard let task = model.nodes[id]?.task else { continue }
+            if done,
+                let advanced = TaskRecurrence.advance(
+                    due: task.due, rule: task.repeat, now: now)
+            {
+                // A repeating task is never "finished": the completion
+                // is the next occurrence, open, at the advanced day.
+                commands.append(
+                    .setTaskValue(
+                        id: id,
+                        task: NodeTask(
+                            done: false, due: advanced, priority: task.priority,
+                            repeat: task.repeat, reminderID: task.reminderID)))
+            } else {
+                guard task.done != done else { continue }
+                commands.append(.setTaskDone(ids: [id], done: done))
+            }
+        }
+        guard !commands.isEmpty else { return nil }
+        if commands.count == 1, case .setTaskDone = commands[0] {
+            // A plain completion keeps `setTaskDone`'s own action name.
+            return commands[0]
+        }
+        return .group(name: "Complete Task", commands: commands)
     }
 
     /// F-EDT-10 smart typing on title commit: ONE grouped step that
