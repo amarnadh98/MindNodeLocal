@@ -46,26 +46,40 @@ extension DocumentWindowController {
     }
 
     /// ⌃⌘T (or a checkbox click): completes the selected tasks — or
-    /// reopens them when every one is already done.
+    /// reopens them when every one is already done. A repeating task's
+    /// completion advances its due date instead of finishing it
+    /// (F-TSK-3), as ONE grouped command with an exact inverse.
     @objc func completeTaskAction(_ sender: Any?) {
         guard let store = contentStore else { return }
         let ids = canvas.selection.sorted().filter { store.model.nodes[$0]?.task != nil }
         guard !ids.isEmpty else { return }
         let allDone = ids.allSatisfy { store.model.nodes[$0]?.task?.done == true }
-        performKeepingSelection(.setTaskDone(ids: ids, done: !allDone))
+        guard
+            let command = MapCommand.completeOrReopen(
+                ids: ids, done: !allDone, now: currentDate(), in: store.model)
+        else { return }
+        performKeepingSelection(command)
     }
 
-    /// A checkbox click (F-TSK-1): flips this task's done state.
+    /// A checkbox click (F-TSK-1): flips this task's done state, or
+    /// advances a repeating task's due date and leaves it open
+    /// (F-TSK-3).
     func toggleTaskDone(id: String) {
         guard let store = contentStore, let done = store.model.nodes[id]?.task?.done else { return }
-        perform(.setTaskDone(ids: [id], done: !done)) { _ in [id] }
+        guard
+            let command = MapCommand.completeOrReopen(
+                ids: [id], done: !done, now: currentDate(), in: store.model)
+        else { return }
+        perform(command) { _ in [id] }
     }
 
     /// A ring click (F-TSK-2): completes (or, ⌥-clicked, reopens) every
     /// leaf task in the subtree — one grouped step.
     func setLeafTasks(id: String, done: Bool) {
         guard let store = contentStore else { return }
-        guard let command = MapCommand.setLeafTasksDone(parent: id, done: done, in: store.model)
+        guard
+            let command = MapCommand.setLeafTasksDone(
+                parent: id, done: done, now: currentDate(), in: store.model)
         else { return }
         perform(command) { _ in [id] }
     }

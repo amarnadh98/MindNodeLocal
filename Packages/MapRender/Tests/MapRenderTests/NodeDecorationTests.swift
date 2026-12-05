@@ -97,6 +97,91 @@ struct NodeDecorationTests {
         #expect(plain.leadingRect == nil)
     }
 
+    // MARK: due date and priority (F-TSK-3)
+
+    private func dueBadge(_ label: String, overdue: Bool) -> DueDateBadge {
+        let font = FontSpec(size: NodeDecorationMetrics.dueChipFontSize, weight: 0.2)
+        let width =
+            measurer.singleLineSize(NodeTitle(text: label), font: font).width
+            + NodeDecorationMetrics.dueChipPadding * 2
+        return DueDateBadge(text: label, width: width, isOverdue: overdue)
+    }
+
+    @Test func dueChipAndPriorityGrowTheLeadingColumn() {
+        let style = levelStyle()
+        let textSize = CGSize(width: 100, height: 20)
+        let taskOnly = NodeDecorations(task: .checkbox(done: false))
+        let due = dueBadge("Dec 1", overdue: true)
+        let withDue = NodeDecorations(task: .checkbox(done: false), due: due)
+        let withPriority = NodeDecorations(task: .checkbox(done: false), due: due, priority: 1)
+
+        let taskSize = NodeRenderer.contentSize(textSize: textSize, style: style, decorations: taskOnly)
+        let dueSize = NodeRenderer.contentSize(textSize: textSize, style: style, decorations: withDue)
+        let prioritySize = NodeRenderer.contentSize(
+            textSize: textSize, style: style, decorations: withPriority)
+
+        #expect(
+            dueSize.width == taskSize.width + due.width + NodeDecorationMetrics.dueChipGap,
+            "the measured chip label is a layout input")
+        #expect(
+            prioritySize.width
+                == dueSize.width + NodeDecorationMetrics.priorityBadgeSize
+                + NodeDecorationMetrics.leadingGap)
+        #expect(dueSize.height == max(textSize.height, NodeDecorationMetrics.dueChipHeight))
+        #expect(NodeDecorations(due: due).isEmpty == false)
+        #expect(NodeDecorations(priority: 1).isEmpty == false)
+    }
+
+    @Test func layoutPlacesTheChipsAfterTheTaskMark() throws {
+        let style = levelStyle()
+        let decorations = NodeDecorations(
+            task: .checkbox(done: false), due: dueBadge("Dec 1", overdue: false), priority: 2)
+        let frame = CGRect(x: 0, y: 0, width: 260, height: 60)
+        let layout = NodeRenderer.decorationLayout(style: style, decorations: decorations, frame: frame)
+        let content = NodeRenderer.contentRect(style: style, frame: frame)
+
+        let leading = try #require(layout.leadingRect)
+        let chip = try #require(layout.dueChipRect)
+        let priority = try #require(layout.priorityBadgeRect)
+        #expect(chip.minX >= leading.maxX)
+        #expect(priority.minX >= chip.maxX)
+        #expect(priority.maxX <= layout.titleRow.minX)
+        #expect(layout.titleRow.minX == content.minX + NodeDecorationMetrics.leadingWidth(decorations))
+        #expect(chip.height == NodeDecorationMetrics.dueChipHeight)
+        #expect(chip.width == decorations.due?.width)
+        #expect(priority.width == NodeDecorationMetrics.priorityBadgeSize)
+
+        // Without a due/priority the layout keeps today's geometry.
+        let plain = NodeRenderer.decorationLayout(
+            style: style, decorations: NodeDecorations(task: .checkbox(done: false)), frame: frame)
+        #expect(plain.dueChipRect == nil && plain.priorityBadgeRect == nil)
+    }
+
+    @Test func overdueChipDrawsRedAndCalmChipDoesNot() throws {
+        let style = levelStyle()
+        let overdue = NodeDecorations(task: .checkbox(done: false), due: dueBadge("Dec 1", overdue: true))
+        let calm = NodeDecorations(task: .checkbox(done: false), due: dueBadge("Dec 20", overdue: false))
+
+        let overdueContext = try draw(
+            style: style, title: "Task", decorations: overdue, width: 260, height: 90)
+        let calmContext = try draw(
+            style: style, title: "Task", decorations: calm, width: 260, height: 90)
+
+        let isChipRed = { (red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) -> Bool in
+            alpha > 120 && red > 150 && green < 110 && blue < 110
+        }
+        let overdueInk = countPixels(overdueContext, matching: isChipRed)
+        let calmInk = countPixels(calmContext, matching: isChipRed)
+        #expect(overdueInk > 40, "the overdue chip fills red")
+        #expect(calmInk == 0, "a calm chip never paints red")
+
+        // The priority badge fills the same red at level 1.
+        let priority = NodeDecorations(task: .checkbox(done: false), priority: 1)
+        let priorityContext = try draw(
+            style: style, title: "Task", decorations: priority, width: 200, height: 90)
+        #expect(countPixels(priorityContext, matching: isChipRed) > 20)
+    }
+
     // MARK: drawing goldens (tolerant pixel counts)
 
     @Test func checkboxAndDoneStrikeDraw() throws {

@@ -267,12 +267,14 @@ public enum SceneGeometry {
         showsTagPills: Bool = true,
         prunedIDs: Set<String>? = nil,
         editingTitle: (id: String, title: NodeTitle)? = nil,
-        theme: Theme? = nil
+        theme: Theme? = nil,
+        now: Date = Date()
     ) -> CanvasScene {
         buildCore(
             BuildRequest(
                 model: model, variant: variant, measurer: measurer, spacing: spacing,
-                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle, theme: theme),
+                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle,
+                theme: theme, now: now),
             cache: SceneBuildCache(variant: variant, spacing: spacing), dirty: nil)
     }
 
@@ -287,12 +289,14 @@ public enum SceneGeometry {
         showsTagPills: Bool = true,
         prunedIDs: Set<String>? = nil,
         editingTitle: (id: String, title: NodeTitle)? = nil,
-        theme: Theme? = nil
+        theme: Theme? = nil,
+        now: Date = Date()
     ) -> CanvasScene {
         buildCore(
             BuildRequest(
                 model: model, variant: variant, measurer: measurer, spacing: spacing,
-                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle, theme: theme),
+                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle,
+                theme: theme, now: now),
             cache: cache, dirty: nil)
     }
 
@@ -316,18 +320,20 @@ public enum SceneGeometry {
         showsTagPills: Bool = true,
         prunedIDs: Set<String>? = nil,
         editingTitle: (id: String, title: NodeTitle)? = nil,
-        theme: Theme? = nil
+        theme: Theme? = nil,
+        now: Date = Date()
     ) -> CanvasScene {
         guard cache.variant == variant, cache.spacing == spacing else {
             return build(
                 model: model, variant: variant, measurer: measurer, spacing: spacing,
                 showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle,
-                theme: theme)
+                theme: theme, now: now)
         }
         return buildCore(
             BuildRequest(
                 model: model, variant: variant, measurer: measurer, spacing: spacing,
-                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle, theme: theme),
+                showsTagPills: showsTagPills, prunedIDs: prunedIDs, editingTitle: editingTitle,
+                theme: theme, now: now),
             cache: cache, dirty: dirty)
     }
 
@@ -346,6 +352,8 @@ public enum SceneGeometry {
         /// F-STY-5: an explicit theme (the editor's draft or a user
         /// theme) wins over the document's built-in selection.
         let theme: Theme?
+        /// F-TSK-3: the day the overdue/due chips read against.
+        let now: Date
     }
 
     private static func buildCore(
@@ -396,6 +404,7 @@ public enum SceneGeometry {
                     progress: progress, tagByID: tagByID,
                     hasTagDefinitions: hasTagDefinitions,
                     showsTagPills: request.showsTagPills,
+                    now: request.now,
                     pruned: prunedIDs,
                     editingTitle: editingTitle, cache: cache))
 

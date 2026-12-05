@@ -299,7 +299,7 @@ public indirect enum MapCommand: Sendable, Equatable {
         case .setAIPolicy: "AI Policy"
         case .setTitle: "Rename Document"
         case .setTask: "Toggle Task"
-        case .setTaskDone: "Complete Task"
+        case .setTaskDone(_, let done): done ? "Complete Task" : "Reopen Task"
         case .setTaskDetails, .setTaskValue: "Task Details"
         case .setTags: "Edit Tags"
         case .toggleTag, .setNodeTags: "Tag"

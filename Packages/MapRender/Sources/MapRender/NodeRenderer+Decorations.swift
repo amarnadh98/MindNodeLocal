@@ -41,6 +41,22 @@ public struct MarkerBadge: Sendable, Hashable {
     }
 }
 
+/// The due-date chip a task carries (F-TSK-3): the label is formatted
+/// by `TaskRecurrence.label` at scene-build time (the renderer never
+/// reads the clock), `width` is the measurer's answer for that label so
+/// the chip is a **layout input**, and `isOverdue` selects the red chip.
+public struct DueDateBadge: Sendable, Hashable {
+    public let text: String
+    public let width: CGFloat
+    public let isOverdue: Bool
+
+    public init(text: String, width: CGFloat, isOverdue: Bool) {
+        self.text = text
+        self.width = max(0, width)
+        self.isOverdue = isOverdue
+    }
+}
+
 /// A node's image block (F-CNT-2): the package asset filename (the
 /// thumbnail lookup token), the display size (a **layout input**) and
 /// the placement around the title.
@@ -78,6 +94,10 @@ public struct NodeDecorations: Sendable, Hashable {
     public var source: String?
     /// How many file attachments (F-CNT-7) — the paperclip badge.
     public var attachmentCount: Int
+    /// The due-date chip (F-TSK-3), red when overdue.
+    public var due: DueDateBadge?
+    /// The task priority 1–3 (F-TSK-3), drawn as a small badge.
+    public var priority: Int?
 
     public init(
         task: TaskMark? = nil,
@@ -88,7 +108,9 @@ public struct NodeDecorations: Sendable, Hashable {
         image: ImageBlock? = nil,
         math: Bool = false,
         source: String? = nil,
-        attachmentCount: Int = 0
+        attachmentCount: Int = 0,
+        due: DueDateBadge? = nil,
+        priority: Int? = nil
     ) {
         self.task = task
         self.hasNote = hasNote
@@ -99,11 +121,14 @@ public struct NodeDecorations: Sendable, Hashable {
         self.math = math
         self.source = source
         self.attachmentCount = attachmentCount
+        self.due = due
+        self.priority = priority
     }
 
     public var isEmpty: Bool {
         task == nil && !hasNote && linkURL == nil && tags.isEmpty && markers.isEmpty
             && image == nil && !math && source == nil && attachmentCount == 0
+            && due == nil && priority == nil
     }
 }
 
@@ -139,6 +164,16 @@ public enum NodeDecorationMetrics {
     public static let markerGap: CGFloat = 3
     /// The gap between the image block and the title band (F-CNT-2).
     public static let imageGap: CGFloat = 6
+    /// The due-date chip's height and label size (F-TSK-3).
+    public static let dueChipHeight: CGFloat = 14
+    /// Horizontal padding inside the due-date chip.
+    public static let dueChipPadding: CGFloat = 4
+    /// The due-date chip label's font size.
+    public static let dueChipFontSize: CGFloat = 9
+    /// Gap after the due-date chip.
+    public static let dueChipGap: CGFloat = 4
+    /// One priority badge's square edge (F-TSK-3).
+    public static let priorityBadgeSize: CGFloat = 14
 
     /// The marker row's width: a gap on each side plus the glyphs.
     public static func markerRowWidth(_ count: Int) -> CGFloat {
@@ -146,11 +181,17 @@ public enum NodeDecorationMetrics {
     }
 
     /// Total leading column width for these decorations (0 when no
-    /// task mark and no markers).
+    /// task mark, markers, due chip or priority badge).
     public static func leadingWidth(_ decorations: NodeDecorations?) -> CGFloat {
         guard let decorations else { return 0 }
         var width: CGFloat = decorations.task == nil ? 0 : checkboxSize + leadingGap
         width += markerRowWidth(decorations.markers.count)
+        if let due = decorations.due {
+            width += due.width + dueChipGap
+        }
+        if decorations.priority != nil {
+            width += priorityBadgeSize + leadingGap
+        }
         return width
     }
 
@@ -188,6 +229,10 @@ public struct NodeDecorationLayout {
     public let tagRowRect: CGRect?
     /// The marker row's rect (F-CNT-3), nil without markers.
     public let markerRowRect: CGRect?
+    /// The due-date chip's rect (F-TSK-3), nil without a due date.
+    public let dueChipRect: CGRect?
+    /// The priority badge's rect (F-TSK-3), nil without a priority.
+    public let priorityBadgeRect: CGRect?
     /// The image block's rect (F-CNT-2), nil without an image. The
     /// bottom-right corner is the resize handle's hit region.
     public let imageRect: CGRect?
@@ -204,8 +249,8 @@ public struct NodeDecorationLayout {
         guard let decorations, !decorations.isEmpty else {
             return NodeDecorationLayout(
                 titleRow: contentRect, leadingRect: nil, noteBadgeRect: nil, linkBadgeRect: nil,
-                tagRowRect: nil, markerRowRect: nil, imageRect: nil, sourceBadgeRect: nil,
-                attachmentBadgeRect: nil)
+                tagRowRect: nil, markerRowRect: nil, dueChipRect: nil, priorityBadgeRect: nil,
+                imageRect: nil, sourceBadgeRect: nil, attachmentBadgeRect: nil)
         }
 
         // The image band first (F-CNT-2): above/below take a horizontal
@@ -269,15 +314,41 @@ public struct NodeDecorationLayout {
                 height: NodeDecorationMetrics.checkboxSize)
         }
 
+        // The leading column's cursor, after the task mark and markers,
+        // for the F-TSK-3 chips.
+        var leadingCursor =
+            rect.minX
+            + (decorations.task == nil
+                ? 0 : NodeDecorationMetrics.checkboxSize + NodeDecorationMetrics.leadingGap)
+
         var markerRowRect: CGRect?
         if !decorations.markers.isEmpty {
-            let taskWidth =
-                decorations.task == nil ? 0 : NodeDecorationMetrics.checkboxSize + NodeDecorationMetrics.leadingGap
+            let rowWidth = NodeDecorationMetrics.markerRowWidth(decorations.markers.count)
             markerRowRect = CGRect(
-                x: rect.minX + taskWidth,
+                x: leadingCursor,
                 y: titleRow.midY - NodeDecorationMetrics.markerSize / 2,
-                width: NodeDecorationMetrics.markerRowWidth(decorations.markers.count),
+                width: rowWidth,
                 height: NodeDecorationMetrics.markerSize)
+            leadingCursor += rowWidth
+        }
+
+        var dueChipRect: CGRect?
+        if let due = decorations.due {
+            dueChipRect = CGRect(
+                x: leadingCursor,
+                y: titleRow.midY - NodeDecorationMetrics.dueChipHeight / 2,
+                width: due.width,
+                height: NodeDecorationMetrics.dueChipHeight)
+            leadingCursor += due.width + NodeDecorationMetrics.dueChipGap
+        }
+
+        var priorityBadgeRect: CGRect?
+        if decorations.priority != nil {
+            priorityBadgeRect = CGRect(
+                x: leadingCursor,
+                y: titleRow.midY - NodeDecorationMetrics.priorityBadgeSize / 2,
+                width: NodeDecorationMetrics.priorityBadgeSize,
+                height: NodeDecorationMetrics.priorityBadgeSize)
         }
 
         // Trailing badges, from the right edge inward: link, note,
@@ -325,6 +396,7 @@ public struct NodeDecorationLayout {
         return NodeDecorationLayout(
             titleRow: titleRow, leadingRect: leadingRect, noteBadgeRect: noteRect,
             linkBadgeRect: linkRect, tagRowRect: tagRowRect, markerRowRect: markerRowRect,
+            dueChipRect: dueChipRect, priorityBadgeRect: priorityBadgeRect,
             imageRect: imageRect, sourceBadgeRect: sourceRect, attachmentBadgeRect: attachmentRect)
     }
 }
@@ -363,9 +435,15 @@ extension NodeRenderer {
             }
         }
 
-        let rowHeight = max(
+        var rowHeight = max(
             contentHeight,
             decorations.task == nil ? 0 : NodeDecorationMetrics.checkboxSize)
+        if decorations.due != nil {
+            rowHeight = max(rowHeight, NodeDecorationMetrics.dueChipHeight)
+        }
+        if decorations.priority != nil {
+            rowHeight = max(rowHeight, NodeDecorationMetrics.priorityBadgeSize)
+        }
         let height = rowHeight + NodeDecorationMetrics.tagRowHeight(decorations)
         return CGSize(width: leading + contentWidth + trailing, height: height)
     }
@@ -412,6 +490,12 @@ extension NodeRenderer {
         if let rect = layout.markerRowRect {
             drawMarkerRow(
                 decorations.markers, in: rect, color: fillColor, measurer: measurer, media: media, in: context)
+        }
+        if let due = decorations.due, let rect = layout.dueChipRect {
+            drawDueChip(due, in: rect, style: style, measurer: measurer, in: context)
+        }
+        if let priority = decorations.priority, let rect = layout.priorityBadgeRect {
+            drawPriorityBadge(priority, in: rect, measurer: measurer, in: context)
         }
         if let rect = layout.imageRect {
             drawImageBlock(in: rect, media: media, in: context)
@@ -474,6 +558,95 @@ extension NodeRenderer {
         pie.closeSubpath()
         context.addPath(pie)
         context.fillPath()
+    }
+
+    /// The due-date chip (F-TSK-3): a capsule with the day label. Overdue
+    /// is the solid red chip with white text; otherwise the chip is a
+    /// theme-tinted capsule (fill/stroke/label derive from the resolved
+    /// text color, so light and dark both read correctly).
+    private static func drawDueChip(
+        _ badge: DueDateBadge, in rect: CGRect, style: ResolvedNodeStyle,
+        measurer: TextMeasurer, in context: CGContext
+    ) {
+        let radius = max(1, rect.height / 2 - 1)
+        let shape = CGPath(
+            roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius,
+            cornerHeight: radius, transform: nil)
+        let labelColor: CGColor
+        if badge.isOverdue {
+            context.setFillColor(CGColor(srgbRed: 0.851, green: 0.188, blue: 0.145, alpha: 1))
+            context.addPath(shape)
+            context.fillPath()
+            labelColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        } else {
+            context.setFillColor(style.textColor.copy(alpha: 0.1) ?? style.textColor)
+            context.addPath(shape)
+            context.fillPath()
+            context.setStrokeColor(style.textColor.copy(alpha: 0.3) ?? style.textColor)
+            context.setLineWidth(1)
+            context.addPath(shape)
+            context.strokePath()
+            labelColor = style.textColor.copy(alpha: 0.85) ?? style.textColor
+        }
+        drawChipLabel(
+            badge.text, in: rect,
+            font: FontSpec(size: NodeDecorationMetrics.dueChipFontSize, weight: 0.2),
+            color: labelColor, measurer: measurer, in: context)
+    }
+
+    /// The priority badge (F-TSK-3): a small filled square carrying the
+    /// 1/2/3 digit. Level colors are fixed semantic tokens (high red,
+    /// medium amber, low slate) drawn as solid fills with a white digit,
+    /// so the badge reads in both appearances.
+    private static func drawPriorityBadge(
+        _ priority: Int, in rect: CGRect, measurer: TextMeasurer, in context: CGContext
+    ) {
+        let color: CGColor
+        switch priority {
+        case 1: color = CGColor(srgbRed: 0.851, green: 0.188, blue: 0.145, alpha: 1)
+        case 2: color = CGColor(srgbRed: 0.718, green: 0.475, blue: 0.122, alpha: 1)
+        default: color = CGColor(srgbRed: 0.357, green: 0.392, blue: 0.447, alpha: 1)
+        }
+        let shape = CGPath(
+            roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 3, cornerHeight: 3,
+            transform: nil)
+        context.setFillColor(color)
+        context.addPath(shape)
+        context.fillPath()
+        drawChipLabel(
+            "\(min(3, max(1, priority)))", in: rect,
+            font: FontSpec(size: NodeDecorationMetrics.dueChipFontSize, weight: 0.4),
+            color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), measurer: measurer,
+            in: context)
+    }
+
+    /// One centered label inside a chip rect (the due chip and the
+    /// priority badge). Same flipped text-space convention `drawTitle`
+    /// uses, so glyphs are upright in the flipped node convention.
+    private static func drawChipLabel(
+        _ text: String, in rect: CGRect, font: FontSpec, color: CGColor,
+        measurer: TextMeasurer, in context: CGContext
+    ) {
+        guard !text.isEmpty else { return }
+        let size = measurer.singleLineSize(NodeTitle(text: text), font: font)
+        let attributed = measurer.attributed(
+            NodeTitle(text: text), font: font, color: color, lineHeight: 1.1)
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        let x = max(0, (rect.width - size.width) / 2)
+        let local = CGRect(
+            x: x, y: 0, width: max(1, size.width), height: rect.height)
+        let frame = CTFramesetterCreateFrame(
+            framesetter, CFRange(location: 0, length: 0), CGPath(rect: local, transform: nil),
+            nil)
+        context.textMatrix = .identity
+        context.saveGState()
+        context.translateBy(x: 0, y: (rect.height - size.height) / 2)
+        CTFrameDraw(frame, context)
+        context.restoreGState()
+        context.restoreGState()
     }
 
     /// The note badge: three stacked lines (the "≡" of F-CNT-1, drawn
