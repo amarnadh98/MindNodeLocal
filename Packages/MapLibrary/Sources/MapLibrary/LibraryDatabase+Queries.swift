@@ -203,6 +203,18 @@ extension LibraryDatabase {
         return entryFrom(statement)
     }
 
+    /// The indexed entry for one docID, when present (F-REL-5: a
+    /// cross-map link carries only the target's docID, so resolution
+    /// needs this lookup). Case-insensitive — links and the Concept
+    /// Index lowercase ids, the model need not.
+    public func entry(docID: String) throws -> LibraryEntry? {
+        let statement = try store.prepare(
+            "SELECT docID, path, title, modified FROM maps WHERE lower(docID) = lower(?)")
+        statement.bind(1, docID)
+        guard try statement.step() else { return nil }
+        return entryFrom(statement)
+    }
+
     // MARK: helpers
 
     private func entryFrom(_ statement: SQLite3Statement) -> LibraryEntry {

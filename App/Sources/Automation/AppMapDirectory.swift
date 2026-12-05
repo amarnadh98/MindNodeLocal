@@ -37,24 +37,44 @@ struct AppMapDirectory: MapDirectory {
         }
         // Recents: the open-document and scan paths may not cover a map
         // the user keeps elsewhere; its path is worth one meta.json read.
-        for url in NSDocumentController.shared.recentDocumentURLs {
-            guard let contents = try? HeadlessMapEditor.read(at: url) else { continue }
-            let record =
-                MapRecord(
-                    docID: contents.model.docID,
-                    title: FileSystemMapDirectory.title(
-                        of: contents.model, fallback: url.deletingPathExtension().lastPathComponent),
-                    path: url.path,
-                    modified: contents.meta.modified
-                )
-            if record.docID.caseInsensitiveCompare(reference) == .orderedSame
-                || record.path == reference || record.path.hasSuffix("/\(reference)")
-                || record.title.caseInsensitiveCompare(reference) == .orderedSame
-            {
-                return record
-            }
+        return recentRecords().first {
+            $0.docID.caseInsensitiveCompare(reference) == .orderedSame
+                || $0.path == reference || $0.path.hasSuffix("/\(reference)")
+                || $0.title.caseInsensitiveCompare(reference) == .orderedSame
         }
-        return nil
+    }
+
+    /// Resolves a docID only — never a title or path (F-REL-5 link
+    /// resolution): a stale id must not open a different map that
+    /// happens to share its display title or last path component.
+    func findMap(docID: String) async throws -> MapRecord? {
+        let needle = docID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        if let open = Self.openDocument(docID: needle) {
+            return open.record
+        }
+        if let record = try await allMaps().first(where: {
+            $0.docID.caseInsensitiveCompare(needle) == .orderedSame
+        }) {
+            return record
+        }
+        return recentRecords().first {
+            $0.docID.caseInsensitiveCompare(needle) == .orderedSame
+        }
+    }
+
+    /// The recents list as records (one meta read per candidate path).
+    private func recentRecords() -> [MapRecord] {
+        NSDocumentController.shared.recentDocumentURLs.compactMap { url in
+            guard let contents = try? HeadlessMapEditor.read(at: url) else { return nil }
+            return MapRecord(
+                docID: contents.model.docID,
+                title: FileSystemMapDirectory.title(
+                    of: contents.model, fallback: url.deletingPathExtension().lastPathComponent),
+                path: url.path,
+                modified: contents.meta.modified
+            )
+        }
     }
 
     // MARK: open documents
@@ -64,15 +84,25 @@ struct AppMapDirectory: MapDirectory {
         NSDocumentController.shared.documents.compactMap { $0 as? MapDocument }
     }
 
+    /// The open document whose model id is `docID` (case-insensitive).
+    /// Link resolution must use this, not `openDocument(matching:)`: a
+    /// stale id must never resolve to a different map that happens to
+    /// share its title or last path component.
+    static func openDocument(docID: String) -> MapDocument? {
+        let needle = docID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        return openDocuments.first {
+            $0.model.docID.caseInsensitiveCompare(needle) == .orderedSame
+        }
+    }
+
     /// The open document matching a reference: docID (case-insensitive),
     /// file path, or exact title.
     static func openDocument(matching reference: String) -> MapDocument? {
         let needle = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return nil }
+        if let byID = openDocument(docID: needle) { return byID }
         for document in openDocuments {
-            if document.model.docID.caseInsensitiveCompare(needle) == .orderedSame {
-                return document
-            }
             if document.fileURL?.path == needle { return document }
             if let name = document.displayName, name.caseInsensitiveCompare(needle) == .orderedSame {
                 return document

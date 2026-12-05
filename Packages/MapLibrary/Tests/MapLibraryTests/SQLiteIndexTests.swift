@@ -87,6 +87,11 @@ struct FixtureFactory {
         #expect(entries.first?.docID == model.docID)
         #expect(entries.first?.modified == Date(timeIntervalSinceReferenceDate: 100))
         #expect(try await database.entry(at: url)?.docID == model.docID)
+        // F-REL-5: a cross-map link carries only the docID; the lookup
+        // is case-insensitive because links lowercase their ids.
+        #expect(try await database.entry(docID: model.docID)?.path == url.path)
+        #expect(try await database.entry(docID: model.docID.lowercased())?.path == url.path)
+        #expect(try await database.entry(docID: "no-such-doc") == nil)
     }
 
     @Test func fullTextSearchHitsUnicodeAndDiacritics() async throws {
