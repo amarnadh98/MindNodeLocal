@@ -50,6 +50,11 @@ final class BacklinksPanelController: NSObject, NSPopoverDelegate {
     override init() {
         super.init()
         popover.behavior = .transient
+        // No close animation: `presentLoading` closes and re-shows when a
+        // second invocation arrives; an animated close would swallow the
+        // immediate re-show.
+        popover.animates = false
+        popover.delegate = self
         popover.contentViewController = content
         popover.contentSize = NSSize(width: 340, height: 96)
     }

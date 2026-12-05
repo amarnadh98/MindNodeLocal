@@ -334,3 +334,16 @@ public struct MapModel: Codable, Sendable, Hashable {
         return nextPaletteIndex(forChildOf: parent)
     }
 }
+
+extension MapModel {
+    /// The model's own spelling of a node id, matched case-insensitively.
+    /// F-REL-5 links (and the Concept Index) lowercase both ids, while
+    /// model ids are upper-case UUID strings — so a link's node id is
+    /// resolved through this before it reaches the canvas. Nil when no
+    /// node matches.
+    public func nodeID(matching reference: String) -> String? {
+        if nodes[reference] != nil { return reference }
+        let needle = reference.lowercased()
+        return nodes.keys.first { $0.lowercased() == needle }
+    }
+}

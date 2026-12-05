@@ -177,4 +177,105 @@ struct CrossDocumentLinksTests {
         #expect(entry.accessibilityDescription == "Pointing, in Source")
         #expect(entry.path.hasSuffix("map-\(sourceDocID).arbor"))
     }
+
+    // MARK: case-insensitive link ids
+
+    /// A shown document whose model carries `docID` and a small chain of
+    /// `nodeIDs` (first = root). Untitled, so nothing touches disk.
+    private func makeShownDocument(
+        docID: String, nodeIDs: [String], title: String? = nil
+    ) throws -> (MapDocument, DocumentWindowController) {
+        let document = try #require(
+            try NSDocumentController.shared.makeUntitledDocument(ofType: AppIdentity.documentUTI)
+                as? MapDocument)
+        var model = document.model
+        model.docID = docID
+        model.title = title
+        model.nodes = [:]
+        model.roots = []
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        for (index, id) in nodeIDs.enumerated() {
+            let parent = index == 0 ? nil : nodeIDs[0]
+            model.nodes[id] = Node(
+                id: id, parent: parent, title: NodeTitle(text: "node \(index)"),
+                created: date, modified: date)
+            if let parent {
+                model.nodes[parent]?.children.append(id)
+            } else {
+                model.roots = [id]
+            }
+        }
+        document.store.replaceModel(model)
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        let controller = try #require(
+            document.windowControllers.first as? DocumentWindowController)
+        controller.showWindow(nil)
+        controller.canvas.commitEditing()
+        return (document, controller)
+    }
+
+    /// The Concept Index writes lowercased doc/node ids
+    /// (`MapLibrary.ArborLink.url`) while the target model's ids are
+    /// upper-case UUID strings; the cross-map route must still select
+    /// and center the node.
+    @Test func crossMapLinkOpensAndSelectsALowercasedNodeID() throws {
+        let targetDocID = UUID().uuidString
+        let targetNodeID = "NODE-\(UUID().uuidString)"
+        let (target, targetController) = try makeShownDocument(
+            docID: targetDocID, nodeIDs: [targetNodeID])
+        defer { target.close() }
+
+        AutomationRouter.shared.openResolvedMap(
+            at: URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString).arbor"),
+            docID: targetDocID.lowercased(), node: targetNodeID.lowercased())
+
+        #expect(targetController.canvas.selection == [targetNodeID])
+    }
+
+    /// The same-document guard compares the link's (lowercased) docID
+    /// case-insensitively and resolves the node id to the model's own
+    /// spelling before selecting it.
+    @Test func sameDocumentLinkSelectsALowercasedNodeID() throws {
+        let docID = UUID().uuidString
+        let rootID = "ROOT-\(UUID().uuidString)"
+        let nodeID = "NODE-\(UUID().uuidString)"
+        let (document, controller) = try makeShownDocument(
+            docID: docID, nodeIDs: [rootID, nodeID])
+        defer { document.close() }
+
+        let link = MapLibrary.ArborLink.url(docID: docID, nodeID: nodeID)
+        try document.store.perform(.setLink(id: rootID, link: link))
+
+        controller.openLink(id: rootID)
+
+        #expect(controller.canvas.selection == [nodeID])
+    }
+
+    /// Link resolution matches docIDs only: a stale id that happens to
+    /// be an open map's display title must not resolve to that map.
+    @Test func linkResolutionNeverMatchesByDisplayTitle() async throws {
+        let staleID = "STALE-\(UUID().uuidString)"
+        let (document, _) = try makeShownDocument(
+            docID: UUID().uuidString, nodeIDs: ["ROOT-\(UUID().uuidString)"], title: staleID)
+        defer { document.close() }
+        #expect(document.displayName == staleID)
+
+        let resolved = await ExternalLinkRouter().resolve(docID: staleID)
+
+        #expect(resolved == nil)
+    }
+
+    /// The open-document arm still resolves a lowercased docID (links
+    /// lowercase it) without falling back to title/path matching.
+    @Test func linkResolutionFindsAnOpenDocumentByLowercasedDocID() async throws {
+        let docID = UUID().uuidString
+        let (document, _) = try makeShownDocument(
+            docID: docID, nodeIDs: ["ROOT-\(UUID().uuidString)"])
+        defer { document.close() }
+
+        let target = await ExternalLinkRouter().resolve(docID: docID.lowercased())
+
+        #expect(target?.docID == docID)
+    }
 }

@@ -122,7 +122,7 @@ final class AutomationRouter {
     /// load. Shares the front/select/async-open helpers with the
     /// URL-scheme route instead of duplicating them.
     func openResolvedMap(at url: URL, docID: String?, node: String?) {
-        if let docID, let open = AppMapDirectory.openDocument(matching: docID) {
+        if let docID, let open = AppMapDirectory.openDocument(docID: docID) {
             front(open)
             if let node {
                 select(node: node, in: open)
@@ -247,12 +247,17 @@ final class AutomationRouter {
     }
 
     /// Selects (and centers) a node in every window controller's canvas.
-    /// Selection ids under a folded parent sanitize away on the canvas
-    /// (ADR-0005's contract); unfolding for deep links is left to the
-    /// user — folds are model state, and the route must not mutate them.
+    /// The id is resolved case-insensitively first: links and the Concept
+    /// Index lowercase node ids, the model does not. Selection ids under
+    /// a folded parent sanitize away on the canvas (ADR-0005's contract);
+    /// unfolding for deep links is left to the user — folds are model
+    /// state, and the route must not mutate them.
     private func select(node: String, in document: NSDocument) {
+        guard let map = document as? MapDocument,
+            let resolved = map.model.nodeID(matching: node)
+        else { return }
         for case let controller as DocumentWindowController in document.windowControllers {
-            controller.canvas.setSelection([node])
+            controller.canvas.setSelection([resolved])
             controller.canvas.jumpToSelectionAction(nil)
         }
     }

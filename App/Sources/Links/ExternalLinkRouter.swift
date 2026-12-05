@@ -81,7 +81,7 @@ final class ExternalLinkRouter {
     /// app directory's recents + container scan for a map the index has
     /// not seen yet.
     func resolve(docID: String) async -> Target? {
-        if let open = AppMapDirectory.openDocument(matching: docID) {
+        if let open = AppMapDirectory.openDocument(docID: docID) {
             return Target(
                 docID: open.model.docID, path: open.fileURL?.path ?? "",
                 title: open.displayName ?? "Untitled")
@@ -89,7 +89,7 @@ final class ExternalLinkRouter {
         if let entry = await library?.indexedEntry(docID: docID) {
             return Target(docID: entry.docID, path: entry.path, title: entry.title)
         }
-        if let record = try? await AppMapDirectory().findMap(matching: docID) {
+        if let record = try? await AppMapDirectory().findMap(docID: docID) {
             return Target(docID: record.docID, path: record.path, title: record.title)
         }
         return nil
