@@ -257,6 +257,16 @@ extension MapCommand {
             }
             model.nodes[id]?.side = side
 
+        case .setSidePin(let id, let side, let pinned):
+            guard model.nodes[id] != nil else {
+                throw ArborError.commandFailure("missing node \(id)")
+            }
+            model.nodes[id]?.side = side
+            // Store only the affirmative: `nil` and `false` both mean
+            // "not an explicit pin", and keeping one spelling keeps
+            // snapshots and diffs stable.
+            model.nodes[id]?.sidePinned = pinned ? true : nil
+
         case .setFolded(let id, let folded):
             guard model.nodes[id] != nil else {
                 throw ArborError.commandFailure("missing node \(id)")
@@ -277,26 +287,15 @@ extension MapCommand {
             var extents: [String: Int] = [:]
             for rootID in roots {
                 let children = model.nodes[rootID]?.children ?? []
-                var leftTotal = 0
-                var rightTotal = 0
-                var free: [String] = []
-                for childID in children {
-                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
-                    switch model.nodes[childID]?.side {
-                    case .left: leftTotal += extent
-                    case .right: rightTotal += extent
-                    case nil: free.append(childID)
-                    }
-                }
-                for childID in free {
-                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
-                    if leftTotal <= rightTotal {
-                        model.nodes[childID]?.side = .left
-                        leftTotal += extent
-                    } else {
-                        model.nodes[childID]?.side = .right
-                        rightTotal += extent
-                    }
+                // §9: user-pinned children are inputs, not results. The
+                // partition starts on their side and only free children
+                // move; balance-assigned sides (sidePinned == nil) are
+                // recomputed, which keeps a second pass possible.
+                let partition = Self.balancedSides(
+                    childIDs: children, in: model, memo: &extents)
+                for childID in Self.freeChildIDs(children, in: model) {
+                    model.nodes[childID]?.side = partition[childID]
+                    model.nodes[childID]?.sidePinned = nil
                 }
             }
 

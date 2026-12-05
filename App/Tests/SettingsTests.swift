@@ -43,6 +43,9 @@ struct SettingsTests {
     @Test func wiredKeysMatchTheOwningFeatures() {
         // The minimap row writes the SAME storage ⌥⌘M flips (F-CAN-6).
         #expect(AppSettings.showsMinimapKey == DocumentWindowController.minimapDefaultsKey)
+        // The status bar row writes the same storage View ▸ Show Status
+        // Bar flips (SPEC §4.1).
+        #expect(AppSettings.showsStatusBarKey == DocumentWindowController.statusBarDefaultsKey)
         // The hotkey row writes the Quick Entry spec's own key.
         #expect(AppSettings.quickEntryHotkeyKey == HotkeySpec.defaultsKey)
         // The restore-windows row writes AppKit's own key.
@@ -55,6 +58,24 @@ struct SettingsTests {
         #expect(!AppSettings.bool("absent", defaults: defaults, fallback: false))
         defaults.set(false, forKey: "present")
         #expect(!AppSettings.bool("present", defaults: defaults, fallback: true))
+    }
+
+    @Test func legacyStatusBarKeyMigratesOnce() {
+        let defaults = UserDefaults(suiteName: "settings-tests-\(UUID().uuidString)")!
+        // The 1.0 spelling is carried to the arbor.-prefixed key…
+        defaults.set(false, forKey: AppSettings.legacyShowsStatusBarKey)
+        AppSettings.migrateLegacyKeys(defaults: defaults)
+        #expect(
+            (defaults.object(forKey: AppSettings.showsStatusBarKey) as? Bool) == false,
+            "the stored preference survives the rename")
+        #expect(defaults.object(forKey: AppSettings.legacyShowsStatusBarKey) == nil)
+
+        // …and a value already under the new key always wins.
+        defaults.set(true, forKey: AppSettings.showsStatusBarKey)
+        defaults.set(false, forKey: AppSettings.legacyShowsStatusBarKey)
+        AppSettings.migrateLegacyKeys(defaults: defaults)
+        #expect((defaults.object(forKey: AppSettings.showsStatusBarKey) as? Bool) == true)
+        #expect(defaults.object(forKey: AppSettings.legacyShowsStatusBarKey) == nil)
     }
 
     @Test func smartTypingAndSpellCheckDefaultsAreOn() {

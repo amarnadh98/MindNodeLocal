@@ -208,6 +208,21 @@ final class OutlineViewController: NSViewController {
         return result
     }
 
+    /// The row's rect in the outline view — the map's `viewRect(of:)`
+    /// equivalent, so content popovers (Media, Note) can anchor to the
+    /// selected row while the canvas is not in the window (⌘2).
+    func viewRect(of id: String) -> NSRect? {
+        let row = outlineView.row(forItem: id)
+        guard row >= 0 else { return nil }
+        outlineView.scrollRowToVisible(row)
+        guard let rowView = outlineView.rowView(atRow: row, makeIfNecessary: true) else {
+            return nil
+        }
+        let rect = outlineView.convert(rowView.bounds, from: rowView)
+        return NSRect(
+            x: rect.minX, y: rect.minY, width: max(rect.width, 40), height: rect.height)
+    }
+
     func selectRows(ids: Set<String>) {
         var indexes = IndexSet()
         for row in 0..<outlineView.numberOfRows {

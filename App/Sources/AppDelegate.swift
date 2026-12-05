@@ -414,6 +414,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // split item like the inspector (⌥⌘N, no collision;
                     // visibility persisted).
                     notesSidebarMenuItem(),
+                    // SPEC §4.1: the status strip under the canvas.
+                    statusBarMenuItem(),
                     // F-FOC (SPEC §6.1 View + Find): Focus dims and
                     // fits the selected branch; Zen clears the stage;
                     // Quick Open / the command palette fuzzy-jump. Quick
@@ -482,6 +484,14 @@ extension AppDelegate {
         item(
             "Notes Sidebar", #selector(DocumentWindowController.toggleNotesSidebarAction(_:)),
             "n", modifiers: [.command, .option])
+    }
+
+    /// SPEC §4.1: View ▸ Show Status Bar. No key equivalent — the
+    /// toggle is macro-free and cannot collide with the §6.1 map.
+    private func statusBarMenuItem() -> NSMenuItem {
+        item(
+            "Show Status Bar",
+            #selector(DocumentWindowController.toggleStatusBarAction(_:)), "")
     }
 
     /// M2 (F-STY-1/3/8, SPEC §6.1): the Format ▸ Style section — every
@@ -855,6 +865,9 @@ extension AppDelegate {
     /// endpoint) and F-INT-2 (indexing each map for Spotlight as it is
     /// saved).
     func runLaunchTasks() {
+        // The status bar's key moved under the `arbor.` prefix; carry a
+        // stored 1.0 preference forward before any window reads it.
+        AppSettings.migrateLegacyKeys()
         ThemeCatalog.migrateDefaultThemeToStudio()
         // ADR-0037: the v1 clear is one-shot and "paper" reappeared
         // after its flag was set; clear the stale default once more.

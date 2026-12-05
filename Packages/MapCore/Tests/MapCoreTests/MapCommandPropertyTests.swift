@@ -124,6 +124,10 @@ struct CommandPropertyTests {
             .reorderSibling(id: nodeID, delta: Int(generator.next() % 5) - 2),
             .promote(id: nodeID),
             .setSide(id: nodeID, side: generator.next() % 2 == 0 ? .left : .right),
+            .setSidePin(
+                id: nodeID,
+                side: generator.next() % 2 == 0 ? .left : nil,
+                pinned: generator.next() % 2 == 0),
             // F-EDT-11 structural commands (SPEC §6.1 Move, SPEC §9):
             // balance repartition, a permutation reorder, offset reset
             // and the pin-side builder.

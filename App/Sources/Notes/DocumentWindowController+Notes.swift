@@ -41,7 +41,13 @@ extension DocumentWindowController {
                 nodeID: nodeID, text: handoff.text, sessionToken: handoff.token)
         }
         notePopoverHolder = holder
-        holder.present(anchor: canvas.viewRect(of: id) ?? canvas.bounds, of: canvas)
+        // The map anchors to the node; the outline (⌘2) anchors to the
+        // selected row, because the canvas there is not in the window.
+        guard let anchor = selectionPopoverAnchor(id: id) else {
+            holder.close()
+            return
+        }
+        holder.present(anchor: anchor.rect, of: anchor.view)
     }
 
     /// The Detach destination (and the window's own door): a floating

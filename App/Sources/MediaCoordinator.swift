@@ -103,6 +103,8 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
             controller.canvas.highlight =
                 (self.filter != nil && !filterHides) ? .filter(self.filter!) : nil
             controller.updateScene(preserveCamera: true)
+            // SPEC §4.1: the status strip names the active filter.
+            controller.refreshStatusBar()
         }
     }
 
@@ -110,11 +112,12 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     func presentMediaPicker() {
         guard let controller, !controller.canvas.selection.isEmpty,
-            let id = controller.canvas.selection.sorted().first
+            let id = controller.canvas.selection.sorted().first,
+            let anchor = controller.selectionPopoverAnchor(id: id)
         else { return }
         picker.present(
-            anchor: controller.canvas.viewRect(of: id) ?? controller.canvas.bounds,
-            of: controller.canvas,
+            anchor: anchor.rect,
+            of: anchor.view,
             tags: controller.contentStore?.model.tags ?? [],
             onPickImage: { [weak self] in
                 self?.pickImageFile()

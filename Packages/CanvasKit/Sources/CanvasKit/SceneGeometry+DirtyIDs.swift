@@ -27,6 +27,7 @@ extension SceneGeometry {
         switch command {
         case .editText(let id, _),
             .setSide(let id, _),
+            .setSidePin(let id, _, _),
             .setFolded(let id, _),
             // A note can change the node's decorations (note badge), so
             // its own size is re-measured.

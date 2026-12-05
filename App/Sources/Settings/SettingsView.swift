@@ -60,6 +60,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.smartTypingKey) private var smartTyping = true
     @AppStorage(AppSettings.spellCheckKey) private var spellCheck = true
     @AppStorage(AppSettings.showsMinimapKey) private var showsMinimap = true
+    @AppStorage(AppSettings.showsStatusBarKey) private var showsStatusBar = true
     @AppStorage(AppSettings.quickEntryMenuBarExtraKey) private var menuBarExtra = true
     @AppStorage(AppSettings.quickEntryHotkeyKey) private var quickEntryHotkey =
         HotkeySpec.quickEntryDefault.defaultsString
@@ -92,6 +93,7 @@ struct SettingsView: View {
         .onChange(of: smartTyping) { applyEditorTypingPreferences() }
         .onChange(of: spellCheck) { applyEditorTypingPreferences() }
         .onChange(of: showsMinimap) { applyMinimapPreference(showsMinimap) }
+        .onChange(of: showsStatusBar) { applyStatusBarPreference(showsStatusBar) }
         .onChange(of: menuBarExtra) {
             QuickEntryCoordinator.shared.setMenuBarExtra(menuBarExtra)
         }
@@ -140,8 +142,8 @@ struct SettingsView: View {
             unavailable("Animation speed", note: "Motion follows the system Reduce Motion setting.")
         case .appearance:
             wiredToggle("Show minimap", isOn: $showsMinimap)
+            wiredToggle("Show status bar", isOn: $showsStatusBar)
             unavailable("Toolbar style", note: "The unified-compact style is the only one built.")
-            unavailable("Show status bar", note: "Not built yet.")
             unavailable("Reduced motion override", note: "Follows the system setting for now.")
         case .themes:
             themeManagementRows
@@ -382,5 +384,12 @@ struct SettingsView: View {
                 controller.minimap?.preferredVisible = value
             }
         }
+    }
+
+    /// The status bar preference mirrors View ▸ Show Status Bar: every
+    /// open document window follows the new value immediately (the one
+    /// shared path, so menu, checkmark and strip agree).
+    private func applyStatusBarPreference(_ value: Bool) {
+        DocumentWindowController.applyStatusBarPreference(value)
     }
 }

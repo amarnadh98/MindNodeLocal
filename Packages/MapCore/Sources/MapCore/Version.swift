@@ -18,6 +18,11 @@ import Foundation
 /// and `padding` (the boundary inspector's fill tint and outline
 /// padding, ADR-0040) — again nothing to back-fill, so
 /// `Migrations.v4ToV5` only stamps the version.
+/// Version 6 adds the OPTIONAL `Node.sidePinned` flag (F-EDT-11,
+/// ADR-0041): an explicit user Pin Side survives Balance Map, while a
+/// Balance-assigned side does not. `Migrations.v5ToV6` marks every node
+/// that already carries a side as pinned — before Balance persisted its
+/// result, a stored side could only be an explicit user choice.
 public enum ArborFormat {
-    public static let formatVersion = 5
+    public static let formatVersion = 6
 }
