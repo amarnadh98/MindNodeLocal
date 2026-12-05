@@ -477,16 +477,18 @@ public struct ResolvedBoundaryStyle {
     /// Folds a stored boundary style over this style. The reused
     /// `ConnectionStyle.lineStyle` carries the outline shape:
     /// `.curve` = organic (F-REL-2), `.straight`/nil = rounded.
+    ///
+    /// `color` and `fillColor` are independent (ADR-0040): a stroke
+    /// pick recolors only the stroke and leaves the theme's fill tint
+    /// alone, and only an explicit `fillColor` replaces the fill. This
+    /// keeps the inspector honest — its Fill Tint row shows the theme
+    /// tint (no override dot) exactly when that is what renders.
     public mutating func apply(_ overrides: ConnectionStyle) {
         if let hex = overrides.color, let color = ThemeHex.color(hex) {
-            // §7.2's alphas are part of the boundary look, not the
-            // color: an override recolors but keeps 60% stroke / 10%
-            // fill.
+            // §7.2's 60% stroke alpha is part of the boundary look, not
+            // the color.
             stroke = color.copy(alpha: 0.6) ?? color
-            fill = color.copy(alpha: 0.10) ?? color
         }
-        // After `color` so an explicit fill tint wins over the stroke
-        // color's implied tint (F-REL-2's independent fill control).
         if let hex = overrides.fillColor, let color = ThemeHex.color(hex) {
             fill = color.copy(alpha: 0.10) ?? color
         }

@@ -115,6 +115,17 @@ extension CanvasView {
         onRelationSelectionChange?()
     }
 
+    /// Clears both relation selections (node selections are exclusive
+    /// with them, F-REL-1/2). A no-op when nothing is selected; otherwise
+    /// one halo refresh and one inspector notification.
+    func clearRelationSelection() {
+        guard !selectedConnectionIDs.isEmpty || !selectedBoundaryIDs.isEmpty else { return }
+        selectedConnectionIDs = []
+        selectedBoundaryIDs = []
+        syncRelationRasters()
+        onRelationSelectionChange?()
+    }
+
     /// Drops connection ids whose endpoints left the scene.
     func pruneConnectionSelection() {
         let valid = selectedConnectionIDs.filter { id in
@@ -355,8 +366,15 @@ extension CanvasView {
         else { return }
         let target = first ? connection.fromID : connection.toID
         // The connection stays selected, so ⌃⌘L and ⇧⌘L alternate
-        // between its two endpoints (F-REL-1).
-        setSelection([target])
+        // between its two endpoints (F-REL-1). This is the one
+        // deliberate exception to the exclusive node/relation
+        // selections, so it sets the node selection directly rather
+        // than through `setSelection`, which clears the relation
+        // selection along with the connection's ⌫/inspector context.
+        selection = [target]
+        syncSelectionRings()
+        needsDisplay = true
+        onSelectionChange?(selection)
         scrollSelectionIntoView()
     }
 }

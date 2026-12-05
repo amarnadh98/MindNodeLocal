@@ -46,6 +46,13 @@ picker change both.
    `v4ToV5` migration and a `map-v4` fixture. Connections ignore the
    boundary-only fields and boundaries ignore the connection-only ones.
 
+   **`color` never implies a fill.** A stroke-only override changes
+   only the stroke (at the theme's 60% alpha) and leaves the fill at
+   the theme's tint; only an explicit `fillColor` replaces it (at 10%).
+   The two pickers are therefore fully independent, which is what the
+   inspector promises: the Fill Tint row shows the theme tint with no
+   override dot exactly when the renderer uses the theme tint.
+
 4. **One renderer.** The new values resolve in
    `Theme.resolvedBoundaryStyle` and flow through the existing
    `SceneBoundary → BoundaryVisual → RelationRenderer` path, which the
@@ -59,6 +66,9 @@ picker change both.
   boundary) and no "coming soon" placeholder.
 - Boundaries become first-class selectable/deletable objects; ⌫ removes a
   selected boundary (one grouped removal).
+- A boundary's stroke and fill picks are independent; recoloring the
+  stroke never changes the tinted fill, so the inspector's Fill Tint
+  row (theme value + no dot) always matches what renders.
 - `formatVersion` 5; pre-v5 files decode unchanged and keep their
   appearance. Any future boundary-only property should follow the same
   optional-field + stamp-step pattern until a breaking change forces a
