@@ -218,6 +218,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // M3 media: images, markers, attachments, sources, filters
         // (DocumentWindowController+Media + MediaCoordinator).
         mediaCoordinator.attach(self)
+        installExternalDrop()
         // §4.1/§7.1 chrome: the customizable toolbar and the minimap.
         installChrome()
     }

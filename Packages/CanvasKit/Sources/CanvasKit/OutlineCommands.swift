@@ -289,6 +289,28 @@ public enum OutlineCommands {
         return OutlineAction(command: grouped("Move Node", commands), focus: dragged)
     }
 
+    /// Where an externally parsed hierarchy lands when the drop sits
+    /// **below** `target` in the outline (F-OUT-4's gap drop): the
+    /// target's parent and the model index that places the new rows
+    /// directly after the target in displayed order. The side-aware
+    /// half is the same rule `dropCommand` uses — on a balanced root's
+    /// left side "after" is a lower model index.
+    public static func insertIndex(
+        below target: String, in model: MapModel, sideOf: (String) -> SidePin?
+    ) -> (parent: String?, index: Int)? {
+        guard let targetNode = model.nodes[target] else { return nil }
+        guard let parent = targetNode.parent else {
+            guard let slot = model.roots.firstIndex(of: target) else { return nil }
+            return (nil, slot + 1)
+        }
+        guard let siblings = model.nodes[parent]?.children,
+            let slot = siblings.firstIndex(of: target)
+        else { return nil }
+        let permuted = model.nodes[parent]?.parent == nil
+        let targetLeft = permuted && sideOf(target) == .left
+        return (parent, targetLeft ? slot : slot + 1)
+    }
+
     // MARK: grouping
 
     /// One grouped command (or the bare command when there is only
