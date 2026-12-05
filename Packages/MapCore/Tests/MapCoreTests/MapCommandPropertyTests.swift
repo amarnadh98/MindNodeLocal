@@ -249,11 +249,23 @@ struct CommandPropertyTests {
             }
         }
         if let connection = generator.pick(from: model.connections ?? []) {
-            commands.append(.editConnection(id: connection.id, connection: connection))
+            // Include a full style/label edit (F-REL-1/F-STY-2), so the
+            // inverse snapshot covers the new formatVersion 5 fields.
+            var edited = connection
+            edited.label = generator.next() % 2 == 0 ? "relabeled" : nil
+            edited.style = ConnectionStyle(
+                color: "#E5484D", width: 2.5, dash: true, arrowheads: .both,
+                lineStyle: .straight, fillColor: "#46A758", padding: 18)
+            commands.append(.editConnection(id: connection.id, connection: edited))
             commands.append(.removeConnection(id: connection.id))
         }
         if let boundary = generator.pick(from: model.boundaries ?? []) {
-            commands.append(.editBoundary(id: boundary.id, boundary: boundary))
+            var edited = boundary
+            edited.title = generator.next() % 2 == 0 ? "Scope" : nil
+            edited.style = ConnectionStyle(
+                color: "#0090FF", width: 3, dash: true, lineStyle: .curve,
+                fillColor: "#FFC53D", padding: 24)
+            commands.append(.editBoundary(id: boundary.id, boundary: edited))
             commands.append(.removeBoundary(id: boundary.id))
         }
         if let summary = generator.pick(from: model.summaries ?? []) {

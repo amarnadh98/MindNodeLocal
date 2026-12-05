@@ -485,8 +485,16 @@ public struct ResolvedBoundaryStyle {
             stroke = color.copy(alpha: 0.6) ?? color
             fill = color.copy(alpha: 0.10) ?? color
         }
+        // After `color` so an explicit fill tint wins over the stroke
+        // color's implied tint (F-REL-2's independent fill control).
+        if let hex = overrides.fillColor, let color = ThemeHex.color(hex) {
+            fill = color.copy(alpha: 0.10) ?? color
+        }
         if let width = overrides.width {
             lineWidth = CGFloat(width)
+        }
+        if let padding = overrides.padding {
+            self.padding = CGFloat(padding)
         }
         if let dash = overrides.dash {
             self.dash = dash

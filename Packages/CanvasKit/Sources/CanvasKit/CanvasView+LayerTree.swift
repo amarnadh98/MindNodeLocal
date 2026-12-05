@@ -73,6 +73,7 @@ extension CanvasView {
         context.selection = selection
         context.selectionColor = selectionColor
         context.selectedConnections = selectedConnectionIDs
+        context.selectedBoundaries = selectedBoundaryIDs
         context.editingNodeID = nodeTextEditor.editingNodeID
         context.diff = precomputedDiff
         context.highlightedIDs = highlightedIDs()

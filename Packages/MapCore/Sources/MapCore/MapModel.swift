@@ -40,37 +40,56 @@ public enum AppearanceMode: String, Codable, Sendable {
     case dark
 }
 
-public enum Arrowheads: String, Codable, Sendable {
+public enum Arrowheads: String, Codable, Sendable, CaseIterable {
     case none
     case start
     case end
     case both
 }
 
-public enum ConnectionLineStyle: String, Codable, Sendable {
+public enum ConnectionLineStyle: String, Codable, Sendable, CaseIterable {
     case curve
     case straight
 }
 
+/// Per-connection and per-boundary style overrides (F-REL-1/F-REL-2).
+/// Boundaries reuse this record on disk (any boundary-only field is
+/// ignored by a connection and vice versa):
+///
+/// - `color`: the connection stroke, or the boundary's stroke tint.
+/// - `width`, `dash`: the stroke.
+/// - `arrowheads`, `lineStyle`: connections only (`lineStyle` also picks
+///   a boundary's outline shape: `.curve` = organic).
+/// - `fillColor`, `padding`: boundaries only — the fill tint and the
+///   outline's padding around the member frames. New in formatVersion 5
+///   (ADR-0040).
 public struct ConnectionStyle: Codable, Sendable, Hashable {
     public var color: String?
     public var width: Double?
     public var dash: Bool?
     public var arrowheads: Arrowheads?
     public var lineStyle: ConnectionLineStyle?
+    /// The boundary fill tint (10% alpha applied at render time).
+    public var fillColor: String?
+    /// The boundary outline's padding around its members, in points.
+    public var padding: Double?
 
     public init(
         color: String? = nil,
         width: Double? = nil,
         dash: Bool? = nil,
         arrowheads: Arrowheads? = nil,
-        lineStyle: ConnectionLineStyle? = nil
+        lineStyle: ConnectionLineStyle? = nil,
+        fillColor: String? = nil,
+        padding: Double? = nil
     ) {
         self.color = color
         self.width = width
         self.dash = dash
         self.arrowheads = arrowheads
         self.lineStyle = lineStyle
+        self.fillColor = fillColor
+        self.padding = padding
     }
 }
 

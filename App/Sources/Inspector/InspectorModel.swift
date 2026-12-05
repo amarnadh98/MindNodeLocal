@@ -26,10 +26,26 @@ final class InspectorModel: ObservableObject {
         let storedPatch: NodeStylePatch?
     }
 
+    /// Which kind of thing the Style tab is editing (F-STY-2's
+    /// context-aware contract): nodes, a connection, a boundary, or
+    /// nothing.
+    enum SelectionKind: Equatable {
+        case none
+        case nodes
+        case connection
+        case boundary
+    }
+
     // MARK: selection snapshot
 
     @Published var tab: Tab = .style
     @Published var selectedNodes: [SelectedNode] = []
+    /// The selected connections (F-REL-1). The Style tab shows the
+    /// connection section whenever this is non-empty; edits apply to
+    /// every selected connection in one undo step.
+    @Published var selectedConnections: [Connection] = []
+    /// The selected boundaries (F-REL-2), same contract.
+    @Published var selectedBoundaries: [Boundary] = []
 
     // MARK: layout state (F-LAY-12, the selection's root tree)
 
@@ -69,6 +85,26 @@ final class InspectorModel: ObservableObject {
     var hasSelection: Bool { !selectedNodes.isEmpty }
     var selectionIncludesRoot: Bool { selectedNodes.contains { $0.level == 0 } }
     var selectionCount: Int { selectedNodes.count }
+
+    /// The context the Style tab renders: a relation selection wins
+    /// over a (now-empty) node selection, as the canvas keeps the two
+    /// exclusive.
+    var selectionKind: SelectionKind {
+        if !selectedConnections.isEmpty { return .connection }
+        if !selectedBoundaries.isEmpty { return .boundary }
+        return hasSelection ? .nodes : .none
+    }
+
+    /// The single connection whose values the controls show (nil for
+    /// none or a multi-connection selection).
+    var selectedConnection: Connection? {
+        selectedConnections.count == 1 ? selectedConnections[0] : nil
+    }
+
+    /// The single boundary whose values the controls show.
+    var selectedBoundary: Boundary? {
+        selectedBoundaries.count == 1 ? selectedBoundaries[0] : nil
+    }
 
     /// One patch for a single-node selection; nil for none/multi (the
     /// Style tab reads per-field values through `value/mixed` below).
@@ -143,6 +179,15 @@ final class InspectorModel: ObservableObject {
 
     var onStylePatch: ((NodeStylePatch) -> Void)?
     var onResetKeys: (([NodeStyleKey]?) -> Void)?
+    /// One connection style pick; `nil` clears the overrides. Applies
+    /// to every selected connection in one undo step.
+    var onConnectionStyle: ((ConnectionStyle?) -> Void)?
+    /// One connection label commit (trimmed; empty clears).
+    var onConnectionLabel: ((String) -> Void)?
+    /// One boundary style pick; `nil` clears the overrides.
+    var onBoundaryStyle: ((ConnectionStyle?) -> Void)?
+    /// One boundary title commit (trimmed; empty clears).
+    var onBoundaryTitle: ((String) -> Void)?
     var onStructure: ((String?) -> Void)?
     var onApplyTheme: ((String) -> Void)?
     var onPreviewTheme: ((String?) -> Void)?

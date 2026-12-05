@@ -281,6 +281,64 @@ struct RelationGeometryTests {
         #expect(abs(boundary.style.fill.alpha - 0.10) < 0.001)
     }
 
+    @Test func boundaryStyleControlsPaddingFillTintAndWidth() throws {
+        var model = sceneModel()
+        model.boundaries = [
+            Boundary(
+                id: "bd", nodes: ["a", "b"],
+                style: ConnectionStyle(
+                    color: "#46A758", width: 3, fillColor: "#FFC53D", padding: 28))
+        ]
+        let scene = build(model)
+        let boundary = try #require(scene.boundaries.first)
+        // The inspector's padding pick reaches the outline geometry.
+        #expect(boundary.style.padding == 28)
+        #expect(boundary.style.lineWidth == 3)
+        // The fill tint is independent of the stroke color: green
+        // stroke, amber fill.
+        #expect(PaperTheme.hex(of: boundary.style.fill) == 0xFFC53D)
+        #expect(PaperTheme.hex(of: boundary.style.stroke) == 0x46A758)
+        #expect(abs(boundary.style.fill.alpha - 0.10) < 0.001)
+
+        // Padding grows the outline bounds around the same members.
+        var tight = model
+        tight.boundaries?[0].style?.padding = 8
+        let tightBounds = try #require(build(tight).boundaries.first).bounds
+        #expect(boundary.bounds.width > tightBounds.width)
+        #expect(boundary.bounds.height > tightBounds.height)
+    }
+
+    @Test func boundaryStrokeIsSelectableButItsInteriorIsNot() throws {
+        var model = sceneModel()
+        model.boundaries = [
+            Boundary(id: "bd", nodes: ["a", "b"], style: ConnectionStyle(padding: 20))
+        ]
+        let scene = build(model)
+        let boundary = try #require(scene.boundaries.first)
+
+        // A point on the outline's bounding box edge is within the
+        // stroke tolerance.
+        let topCenter = CGPoint(x: boundary.bounds.midX, y: boundary.bounds.minY)
+        #expect(
+            RelationGeometry.boundaryID(
+                at: topCenter, tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == "bd")
+
+        // The interior belongs to the member nodes, not the boundary.
+        #expect(
+            RelationGeometry.boundaryID(
+                at: CGPoint(x: boundary.bounds.midX, y: boundary.bounds.midY),
+                tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == nil)
+
+        // Far outside misses.
+        #expect(
+            RelationGeometry.boundaryID(
+                at: CGPoint(x: boundary.bounds.maxX + 100, y: boundary.bounds.maxY + 100),
+                tolerance: RelationGeometry.hitTolerance, in: scene.boundaries)
+                == nil)
+    }
+
     // MARK: F-REL-3 summaries
 
     @Test func summaryPlacesItsNodeBeyondTheBrace() throws {

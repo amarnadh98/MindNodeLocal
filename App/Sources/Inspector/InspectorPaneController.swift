@@ -135,6 +135,20 @@ final class InspectorPaneController {
         }
         model.selectedNodes = nodes
 
+        // F-REL-1/2: the canvas's connection and boundary selections
+        // drive the Style tab's context. Sorted for deterministic
+        // multi-selection snapshots.
+        let connectionIDs = host.canvas.selectedConnectionIDs.sorted()
+        model.selectedConnections =
+            connectionIDs.compactMap { id in
+                store.model.connections?.first { $0.id == id }
+            }
+        let boundaryIDs = host.canvas.selectedBoundaryIDs.sorted()
+        model.selectedBoundaries =
+            boundaryIDs.compactMap { id in
+                store.model.boundaries?.first { $0.id == id }
+            }
+
         // F-LAY-3/4: structure is a root-tree property — the selection's
         // root carries it.
         let structureRoot = Self.rootID(
@@ -166,6 +180,28 @@ final class InspectorPaneController {
         }
         model.onResetKeys = { [weak self] keys in
             self?.performStyleCommand { .resetStyle(ids: $0, keys: keys) }
+        }
+        model.onConnectionStyle = { [weak self] style in
+            self?.performConnectionStyle(style)
+        }
+        model.onConnectionLabel = { [weak self] label in
+            guard let self, let store = self.host?.store,
+                let id = self.model.selectedConnections.first?.id,
+                let connection = store.model.connections?.first(where: { $0.id == id }),
+                let command = RelationCommands.setLabel(connection: connection, label: label)
+            else { return }
+            self.perform(command)
+        }
+        model.onBoundaryStyle = { [weak self] style in
+            self?.performBoundaryStyle(style)
+        }
+        model.onBoundaryTitle = { [weak self] title in
+            guard let self, let store = self.host?.store,
+                let id = self.model.selectedBoundaries.first?.id,
+                let boundary = store.model.boundaries?.first(where: { $0.id == id }),
+                let command = RelationCommands.setBoundaryTitle(boundary: boundary, title: title)
+            else { return }
+            self.perform(command)
         }
         model.onStructure = { [weak self] structure in
             guard let self, let rootID = self.model.structureRootID else { return }
@@ -261,6 +297,31 @@ final class InspectorPaneController {
     private func performStyleCommand(_ make: ([String]) -> MapCommand) {
         guard !model.selectedIDs.isEmpty else { return }
         perform(make(model.selectedIDs))
+    }
+
+    /// One relation-style pick for every selected connection — a
+    /// grouped `editConnection` per changed record (one undo step).
+    private func performConnectionStyle(_ style: ConnectionStyle?) {
+        guard let store = host?.store else { return }
+        let ids = Set(model.selectedConnections.map(\.id))
+        let commands = (store.model.connections ?? [])
+            .filter { ids.contains($0.id) }
+            .compactMap { RelationCommands.setConnectionStyle(connection: $0, style: style) }
+        if let grouped = grouped("Style Connection", commands) {
+            perform(grouped)
+        }
+    }
+
+    /// The boundary twin of `performConnectionStyle` (F-REL-2).
+    private func performBoundaryStyle(_ style: ConnectionStyle?) {
+        guard let store = host?.store else { return }
+        let ids = Set(model.selectedBoundaries.map(\.id))
+        let commands = (store.model.boundaries ?? [])
+            .filter { ids.contains($0.id) }
+            .compactMap { RelationCommands.setBoundaryStyle(boundary: $0, style: style) }
+        if let grouped = grouped("Style Boundary", commands) {
+            perform(grouped)
+        }
     }
 
     /// One `MapStore.perform` = one undo step; after it the host

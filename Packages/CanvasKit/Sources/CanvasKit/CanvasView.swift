@@ -171,6 +171,10 @@ public final class CanvasView: NSView {
     /// deletes them). The view never mutates the model — the host
     /// performs the commands these interactions request.
     public internal(set) var selectedConnectionIDs: Set<String> = []
+    /// F-REL-2: the selected boundaries (rendered with a halo). A
+    /// boundary is selected by clicking its outline; the node and
+    /// relation selections are exclusive.
+    public internal(set) var selectedBoundaryIDs: Set<String> = []
     /// F-REL-1: the ⌘L source — the next node click makes a connection.
     var pendingConnectionSource: String? {
         didSet { syncSelectionRings() }
@@ -193,6 +197,11 @@ public final class CanvasView: NSView {
     /// commit, handle move, double-click handle reset — F-REL-1); the
     /// host performs it through its `MapStore`.
     public var onMutateConnection: ((MapCommand) -> Void)?
+
+    /// Called whenever the connection or boundary selection changes, so
+    /// the inspector's context-aware Style tab follows it (F-STY-2).
+    /// Node selection has its own `onSelectionChange`.
+    public var onRelationSelectionChange: (() -> Void)?
 
     /// Called when the system appearance changes, so the host can rebuild
     /// the scene for the new variant (dark mode is part of §14.1).
@@ -388,6 +397,11 @@ public final class CanvasView: NSView {
         if handleRelationMouseDown(point, clickCount: event.clickCount) {
             return
         }
+        // A boundary's outline is selectable too (F-REL-2) — after the
+        // connections so an overlapping stroke keeps its priority.
+        if handleBoundaryMouseDown(point) {
+            return
+        }
         // Double-click: a node edits its title (F-EDT-2); empty canvas
         // creates a floating root at the point (F-CAN-5) instead of
         // rubber-banding.
@@ -434,11 +448,14 @@ public final class CanvasView: NSView {
             return
         }
         if let id = nodeID(at: point) {
-            // Selecting a node clears the connection overlay selection
-            // (the two selections are exclusive, F-REL-1).
-            if !selectedConnectionIDs.isEmpty {
+            // Selecting a node clears the connection and boundary
+            // overlay selections (the selections are exclusive,
+            // F-REL-1/2).
+            if !selectedConnectionIDs.isEmpty || !selectedBoundaryIDs.isEmpty {
                 selectedConnectionIDs = []
+                selectedBoundaryIDs = []
                 syncRelationRasters()
+                onRelationSelectionChange?()
             }
             if event.modifierFlags.contains(.command) {
                 if selection.contains(id) {
@@ -469,9 +486,11 @@ public final class CanvasView: NSView {
                 selection = []
                 onSelectionChange?(selection)
                 syncSelectionRings()
-                if !selectedConnectionIDs.isEmpty {
+                if !selectedConnectionIDs.isEmpty || !selectedBoundaryIDs.isEmpty {
                     selectedConnectionIDs = []
+                    selectedBoundaryIDs = []
                     syncRelationRasters()
+                    onRelationSelectionChange?()
                 }
             }
         }

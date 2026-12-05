@@ -119,6 +119,47 @@ public enum RelationCommands {
         updated.label = next
         return .editConnection(id: connection.id, connection: updated)
     }
+
+    /// One connection-style pick from the inspector (F-REL-1/F-STY-2):
+    /// the whole style record replaces the stored one, so the caller
+    /// controls exactly which fields are overridden. `nil` clears every
+    /// override back to the theme. An unchanged style registers no undo
+    /// step.
+    public static func setConnectionStyle(
+        connection: Connection, style: ConnectionStyle?
+    ) -> MapCommand? {
+        guard connection.style != style else { return nil }
+        var updated = connection
+        updated.style = style
+        return .editConnection(id: connection.id, connection: updated)
+    }
+
+    /// One boundary-style pick (F-REL-2/F-STY-2): the boundary reuses
+    /// `ConnectionStyle` on disk; `fillColor`/`padding` are its own
+    /// fields, the stroke is `color`/`width`. `nil` clears every
+    /// override back to the theme. An unchanged style registers no undo
+    /// step.
+    public static func setBoundaryStyle(
+        boundary: Boundary, style: ConnectionStyle?
+    ) -> MapCommand? {
+        guard boundary.style != style else { return nil }
+        var updated = boundary
+        updated.style = style
+        return .editBoundary(id: boundary.id, boundary: updated)
+    }
+
+    /// One boundary-title commit (F-REL-2): empty text clears the title
+    /// tab. A no-op commit registers no undo step.
+    public static func setBoundaryTitle(
+        boundary: Boundary, title: String
+    ) -> MapCommand? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = trimmed.isEmpty ? nil : trimmed
+        guard next != boundary.title else { return nil }
+        var updated = boundary
+        updated.title = next
+        return .editBoundary(id: boundary.id, boundary: updated)
+    }
 }
 
 extension DragCommands {

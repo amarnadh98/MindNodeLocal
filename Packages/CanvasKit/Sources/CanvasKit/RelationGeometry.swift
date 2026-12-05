@@ -138,6 +138,10 @@ public enum RelationGeometry {
                     x: outlineBounds.minX + style.padding + titleSize.width / 2,
                     y: outlineBounds.minY + style.padding + titleSize.height / 2)
             }
+            // The raster bounds carry the selection halo's overhang (and
+            // a little antialias slack) so a selected outline never
+            // clips at the layer edge.
+            let margin = style.lineWidth + 4
             boundaries.append(
                 SceneBoundary(
                     id: boundary.id,
@@ -145,7 +149,7 @@ public enum RelationGeometry {
                     memberIDs: memberIDs.sorted(),
                     style: style,
                     outline: outline,
-                    bounds: outlineBounds,
+                    bounds: outlineBounds.insetBy(dx: -margin, dy: -margin),
                     titleCenter: titleCenter))
         }
 
@@ -297,6 +301,27 @@ public enum RelationGeometry {
             }
         }
         return best?.id
+    }
+
+    /// The boundary whose outline stroke passes within `tolerance` of
+    /// `point` (F-REL-2's selectability). Only the stroke — the enclosed
+    /// area belongs to the member nodes. The stroke is approximated by
+    /// stroking the outline path by `tolerance` and testing containment,
+    /// so hit-testing and drawing share one geometry source.
+    public static func boundaryID(
+        at point: CGPoint, tolerance: CGFloat, in boundaries: [SceneBoundary]
+    ) -> String? {
+        for boundary in boundaries {
+            let padded = boundary.bounds.insetBy(dx: -tolerance, dy: -tolerance)
+            guard padded.contains(point) else { continue }
+            let stroke = boundary.outline.copy(
+                strokingWithWidth: max(tolerance * 2, 2),
+                lineCap: .round, lineJoin: .round, miterLimit: 10)
+            if stroke.contains(point, using: .winding) {
+                return boundary.id
+            }
+        }
+        return nil
     }
 
     /// The connection whose midpoint handle sits within

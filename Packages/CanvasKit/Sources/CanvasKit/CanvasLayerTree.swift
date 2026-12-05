@@ -25,6 +25,8 @@ public struct ApplyContext {
     public var selectionColor: CGColor = CGColor(gray: 0, alpha: 1)
     /// F-REL-1: the selected connections (rendered with a halo).
     public var selectedConnections: Set<String> = []
+    /// F-REL-2: the selected boundaries (rendered with a halo).
+    public var selectedBoundaries: Set<String> = []
     public var editingNodeID: String?
     public var diff: SceneDiff? = nil
     /// F-TAG-2 / F-TSK-5 highlight mode: the ids that stay at full
@@ -112,9 +114,10 @@ public final class CanvasLayerTree {
     /// Relation overlay layers (F-REL-1/2/3), keyed by overlay id.
     var relationLayers: [String: RelationVisualLayer] = [:]
     var relationPool: [RelationVisualLayer] = []
-    /// The connection ids the apply marked selected — carried through
+    /// The relation ids the apply marked selected — carried through
     /// camera updates so relation re-rasters keep their halos.
     var selectedConnections: Set<String> = []
+    var selectedBoundaries: Set<String> = []
     /// F-LAY-14: the folded-count pills of the visible folded nodes
     /// (model-space frames for hit-testing, layers for drawing — the
     /// same realize/recycle contract the rings use).
@@ -236,6 +239,7 @@ public final class CanvasLayerTree {
         editingID = context.editingNodeID
         highlightedIDs = context.highlightedIDs
         selectedConnections = context.selectedConnections
+        selectedBoundaries = context.selectedBoundaries
         // CA culls sublayers of a zero-bounds layer: the content layer
         // must cover the viewport even though its own content is empty.
         content.frame = CGRect(origin: .zero, size: viewport)

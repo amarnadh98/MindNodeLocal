@@ -14,6 +14,10 @@ import Foundation
 /// has nothing to back-fill: older files decode with `nil` and keep
 /// rendering exactly as before; the step only stamps the version so a
 /// save writes current-format files.
+/// Version 5 adds two OPTIONAL `ConnectionStyle` fields — `fillColor`
+/// and `padding` (the boundary inspector's fill tint and outline
+/// padding, ADR-0040) — again nothing to back-fill, so
+/// `Migrations.v4ToV5` only stamps the version.
 public enum ArborFormat {
-    public static let formatVersion = 4
+    public static let formatVersion = 5
 }
