@@ -36,6 +36,11 @@ struct ArborURLTests {
         #expect(route == .study(doc: "d"))
     }
 
+    @Test func captureRouteNamesThePendingShare() throws {
+        let route = try ArborURL.parse("x-arbor://capture?id=5A1F")
+        #expect(route == .capture(id: "5A1F"))
+    }
+
     @Test func schemeIsCaseInsensitive() throws {
         let route = try ArborURL.parse("X-ARBOR://open?doc=a")
         #expect(route == .open(doc: "a", node: nil))
@@ -48,6 +53,7 @@ struct ArborURLTests {
         ("x-arbor://open?node=n", .missingParameter("doc")),
         ("x-arbor://add?doc=a", .missingParameter("text")),
         ("x-arbor://study", .missingParameter("doc")),
+        ("x-arbor://capture", .missingParameter("id")),
     ]) func malformedInput(parameter: (String, ArborURL.ParseError)) throws {
         #expect(throws: parameter.1) { try ArborURL.parse(parameter.0) }
     }

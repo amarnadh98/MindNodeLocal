@@ -55,10 +55,18 @@ final class AutomationRouter {
         do {
             try apply(try ArborURL.parse(url))
         } catch let error as ArborURL.ParseError {
-            alertPresenter("The link is not valid: \(error). Supported links: open, new, add, study.")
+            alertPresenter(
+                "The link is not valid: \(error). Supported links: open, new, add, study, capture.")
         } catch {
             alertPresenter("The link could not be applied: \(error)")
         }
+    }
+
+    /// How a `capture` route reads the Share extension's pending payload
+    /// (F-INT-6, ADR-0044). Injectable so hosted tests drive the route
+    /// without depending on another process's pasteboard writes.
+    var sharePayloadReader: @MainActor (String) throws -> StoredShare = { id in
+        try SharePasteboard.take(id: id)
     }
 
     /// Applies one parsed route.
@@ -74,6 +82,32 @@ final class AutomationRouter {
         case .study(let doc):
             try openMap(doc: doc, node: nil)
             _ = StudyAutomationSeam.requestSession(docID: doc)
+        case .capture(let id):
+            try captureShare(id: id)
+        }
+    }
+
+    /// `capture` from a launch-time URL (F-INT-6): same route, with the
+    /// failure surfaced like every other link instead of thrown at the
+    /// AppKit open callback.
+    func openCapture(id: String) {
+        do {
+            try captureShare(id: id)
+        } catch {
+            alertPresenter("The shared item could not be imported: \(error)")
+        }
+    }
+
+    /// `capture`: import the Share extension's pending payload through
+    /// the normal document paths — never a direct model write.
+    func captureShare(id: String) throws {
+        let stored = try sharePayloadReader(id)
+        let outcome = try ShareImporter.apply(stored)
+        if outcome == .openedNewMapBecauseNoInbox {
+            alertPresenter(
+                "No Inbox document is configured yet, so Arbor opened the share as a new map. "
+                    + "Choose one in Arbor ▸ Settings ▸ Integrations ▸ Inbox document to file "
+                    + "shares straight into it.")
         }
     }
 

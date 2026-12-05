@@ -20,6 +20,10 @@ public enum ArborURL {
         /// `study?doc=` — open the map and start a study session (the study
         /// UI's seam).
         case study(doc: String)
+        /// `capture?id=` — import the Share extension's pending payload
+        /// (F-INT-6, ADR-0044). The payload itself travels over the
+        /// `com.arbor.share` pasteboard; the URL only carries the id.
+        case capture(id: String)
     }
 
     public enum ParseError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -81,9 +85,21 @@ public enum ArborURL {
             return .add(doc: try required("doc"), parent: optional("parent"), text: try required("text"))
         case "study":
             return .study(doc: try required("doc"))
+        case "capture":
+            return .capture(id: try required("id"))
         default:
             throw ParseError.unknownRoute(route)
         }
+    }
+
+    /// The URL the Share extension opens after putting its payload on the
+    /// transfer pasteboard. The app reads the payload by this id.
+    public static func captureURL(id: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "capture"
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        return components.url
     }
 
     private static func queryItems(_ components: URLComponents) -> [String: String] {

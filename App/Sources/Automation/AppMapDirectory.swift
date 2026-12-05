@@ -102,8 +102,14 @@ struct AppMapDirectory: MapDirectory {
         let needle = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return nil }
         if let byID = openDocument(docID: needle) { return byID }
+        // NSDocument normalizes package URLs with a trailing slash;
+        // standardizing both sides keeps a share's inbox path (and every
+        // other automation reference) matchable.
+        let needlePath = URL(fileURLWithPath: needle).standardizedFileURL.path
         for document in openDocuments {
-            if document.fileURL?.path == needle { return document }
+            if let path = document.fileURL?.standardizedFileURL.path, path == needlePath {
+                return document
+            }
             if let name = document.displayName, name.caseInsensitiveCompare(needle) == .orderedSame {
                 return document
             }

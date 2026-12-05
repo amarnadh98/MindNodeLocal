@@ -9,6 +9,20 @@ import MapStudy
 /// (`mcp`, or `.user` for URL/Services/intent actions), stamped on the
 /// touched nodes exactly like `MapStore` stamps them.
 public enum HeadlessMapEditor {
+    /// One content-addressed file to store in the package alongside the
+    /// commands (a Share extension image; ADR-0044). The caller has
+    /// already named the asset with `ArborPackage.assetFilename` and
+    /// referenced it from a command.
+    public struct PendingAsset: Sendable, Equatable {
+        public let data: Data
+        public let ext: String
+
+        public init(data: Data, ext: String) {
+            self.data = data
+            self.ext = ext
+        }
+    }
+
     public enum EditError: Error, Equatable, Sendable {
         /// A command failed against the file's current state; nothing
         /// was written.
@@ -53,7 +67,9 @@ public enum HeadlessMapEditor {
 
     /// Applies `commands` to the package at `url` as one edit: coordinated
     /// read → command application against the loaded model → validation →
-    /// one atomic write. On any failure the file is untouched.
+    /// one atomic write. `assets` are stored content-addressed in the same
+    /// coordination, before the write. On any failure the file is
+    /// untouched.
     ///
     /// The wrapper from the read is reused (SPEC §11.1: unchanged
     /// `FileWrapper`s survive, so assets, the review log and Quick Look
@@ -61,7 +77,8 @@ public enum HeadlessMapEditor {
     /// computed before applying — the same contract `MapStore.perform`
     /// enforces on open documents.
     public static func apply(
-        _ commands: [MapCommand], at url: URL, author: AuthorKind, now: Date = Date()
+        _ commands: [MapCommand], at url: URL, author: AuthorKind, now: Date = Date(),
+        assets: [PendingAsset] = []
     ) throws {
         guard !commands.isEmpty else { return }
         var failure: Error?
@@ -70,7 +87,7 @@ public enum HeadlessMapEditor {
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) {
             writeURL in
             do {
-                try applyLocally(commands, at: writeURL, author: author, now: now)
+                try applyLocally(commands, at: writeURL, author: author, now: now, assets: assets)
             } catch {
                 failure = error
             }
@@ -104,7 +121,8 @@ public enum HeadlessMapEditor {
 
     /// The read-modify-write, run inside the write coordination.
     private static func applyLocally(
-        _ commands: [MapCommand], at url: URL, author: AuthorKind, now: Date
+        _ commands: [MapCommand], at url: URL, author: AuthorKind, now: Date,
+        assets: [PendingAsset] = []
     ) throws {
         // Read the existing wrapper so foreign entries survive the save.
         let root: FileWrapper
@@ -117,6 +135,9 @@ public enum HeadlessMapEditor {
         var working = contents.model
         if !contents.validationErrors.isEmpty {
             working = MapRepairer.repair(working).model
+        }
+        for asset in assets {
+            _ = ArborPackage.addAsset(asset.data, ext: asset.ext, in: root)
         }
         let previous = working
         for command in commands {
