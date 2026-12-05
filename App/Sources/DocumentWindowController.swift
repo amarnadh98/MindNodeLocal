@@ -79,6 +79,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// and installed by `installChrome()` (DocumentWindowController+Toolbar).
     var minimap: MinimapView?
 
+    /// SPEC §4.1: the unobtrusive status strip under the current main
+    /// view (zoom, node count, task progress, active filter). Installed
+    /// by `installChrome()`; visibility persists per user.
+    var statusBar: StatusBarView?
+
     /// The document toolbar (§4.1), kept so selection changes can
     /// re-validate its items.
     var documentToolbar: NSToolbar?
@@ -324,6 +329,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // and the zoom % once, then validate the toolbar.
         syncMinimapCamera()
         documentToolbar?.validateVisibleItems()
+        // SPEC §4.1: the first real counts after the document is set.
+        attachStatusBar()
+        refreshStatusBar()
     }
 
     /// F-CAN-3: an untitled, still-empty document gets its placeholder
@@ -511,6 +519,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // The inspector follows every store change (theme, appearance,
         // structure, style edits included).
         inspector.refresh()
+        // SPEC §4.1: node count, task progress and the filter label are
+        // cached here (one walk per model change), never per camera frame.
+        refreshStatusBar()
         // F-CNT-1: an open note surface follows deletions/undos and
         // retitles its detached windows.
         refreshNoteSurfaces()

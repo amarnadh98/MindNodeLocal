@@ -406,15 +406,54 @@ public indirect enum MapCommand: Sendable, Equatable {
         return .recolorBranches(assignments: assignments)
     }
 
-    /// Builds F-EDT-11's Balance Map action for every root that still
-    /// has an unpinned child. Returns nil when every root child is
-    /// already pinned (the action would change nothing, so it must not
-    /// register an empty undo step).
+    /// Builds F-EDT-11's Balance Map action for every root with at least
+    /// two children. Balance is repeatable: it re-runs §9's partition
+    /// over ALL root children, ignoring pins from an earlier pass, so a
+    /// map balanced once can be re-balanced after adding branches.
+    /// Returns nil when the partition already matches every stored side
+    /// (the action would change nothing, so it must not register an
+    /// empty undo step).
     public static func balanceMap(in model: MapModel) -> MapCommand? {
+        var extents: [String: Int] = [:]
         let roots = model.roots.filter { rootID in
-            (model.nodes[rootID]?.children ?? []).contains { model.nodes[$0]?.side == nil }
+            let children = model.nodes[rootID]?.children ?? []
+            guard children.count >= 2 else { return false }
+            let partition = balancedSides(
+                childIDs: children, in: model, memo: &extents)
+            return children.contains { model.nodes[$0]?.side != partition[$0] }
         }
         return roots.isEmpty ? nil : .balanceRoots(roots: roots)
+    }
+
+    /// Whether Balance has anything it may target: a root with at least
+    /// two children. Unlike `balanceMap(in:)` this stays true after a
+    /// successful pass, so the menu item remains available for a
+    /// re-balance when the user adds branches (F-EDT-11).
+    public static func canBalance(in model: MapModel) -> Bool {
+        model.roots.contains { (model.nodes[$0]?.children.count ?? 0) >= 2 }
+    }
+
+    /// §9's greedy partition for one root, computed from scratch: the
+    /// children in document order each join the lighter side (left on a
+    /// tie). Previous side pins are deliberately ignored — Balance is a
+    /// fresh arrangement, and a second run is therefore idempotent.
+    static func balancedSides(
+        childIDs: [String], in model: MapModel, memo: inout [String: Int]
+    ) -> [String: SidePin] {
+        var leftTotal = 0
+        var rightTotal = 0
+        var result: [String: SidePin] = [:]
+        for childID in childIDs {
+            let extent = subtreeRowExtent(childID, in: model, memo: &memo)
+            if leftTotal <= rightTotal {
+                result[childID] = .left
+                leftTotal += extent
+            } else {
+                result[childID] = .right
+                rightTotal += extent
+            }
+        }
+        return result
     }
 
     /// Builds one F-EDT-11 Sort Children command for `parent`. Returns

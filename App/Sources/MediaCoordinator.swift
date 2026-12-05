@@ -103,6 +103,8 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
             controller.canvas.highlight =
                 (self.filter != nil && !filterHides) ? .filter(self.filter!) : nil
             controller.updateScene(preserveCamera: true)
+            // SPEC §4.1: the status strip names the active filter.
+            controller.refreshStatusBar()
         }
     }
 

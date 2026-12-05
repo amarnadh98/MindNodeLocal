@@ -11,9 +11,10 @@ import MapCore
 extension DocumentWindowController {
     // MARK: actions
 
-    /// ⌥⌘B: repartition every root's free children by subtree extent
-    /// (pinned children keep their side). No command, no undo step, when
-    /// every root child is already pinned.
+    /// ⌥⌘B: recompute every root's free partition from scratch and
+    /// persist it as side pins. Repeatable: a second run re-balances
+    /// after new branches (previous auto-pins are ignored); no undo
+    /// step when the partition is already identical.
     @objc func balanceMapAction(_ sender: Any?) {
         guard let store, !canvas.isEditing else { return }
         guard let command = MapCommand.balanceMap(in: store.model) else { return }
@@ -65,16 +66,16 @@ extension DocumentWindowController {
 
     // MARK: validation (chained from the single validateMenuItem)
 
-    /// Honest enabling for the F-EDT-11 items: Balance needs a root with
-    /// an unpinned child, Sort needs a selected node with children,
+    /// Honest enabling for the F-EDT-11 items: Balance stays available
+    /// whenever a root has two or more children (repeatable even after a
+    /// pass has pinned them), Sort needs a selected node with children,
     /// Reset needs a stored offset, Pin needs a selected root child. The
     /// Pin radios carry the checkmark of the shared side.
     func validateStructureMenuItem(_ menuItem: NSMenuItem) -> Bool? {
         guard let model = store?.model else { return nil }
         switch menuItem.action {
         case #selector(balanceMapAction(_:)):
-            return !canvas.isEditing
-                && MapCommand.balanceMap(in: model) != nil
+            return !canvas.isEditing && MapCommand.canBalance(in: model)
         case #selector(sortChildrenAction(_:)):
             return !canvas.isEditing
                 && selectedIDs.contains { (model.nodes[$0]?.children.count ?? 0) > 1 }

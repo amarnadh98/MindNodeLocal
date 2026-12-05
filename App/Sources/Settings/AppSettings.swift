@@ -16,6 +16,11 @@ enum AppSettings {
     /// because the owner's constant is main-actor-isolated).
     static let showsMinimapKey = "ShowsMinimap"
 
+    /// SPEC §4.1: the status bar's visibility (owned by
+    /// DocumentWindowController+StatusBar; the Settings Appearance row
+    /// writes the same key, default on).
+    static let showsStatusBarKey = "ShowsStatusBar"
+
     /// F-SET Shortcuts / F-QEN-1: the Quick Entry global hotkey
     /// (`HotkeySpec.defaultsString`), owned by QuickEntryCoordinator.
     static let quickEntryHotkeyKey = HotkeySpec.defaultsKey

@@ -68,15 +68,36 @@ struct StructuralCommandTests {
         #expect(model.nodes["root"]?.children == ["a", "b", "c", "d"])
     }
 
-    @Test func balanceRespectsPinnedSides() throws {
+    @Test func balanceOverwritesPinnedSidesWithAFreshPartition() throws {
         var model = balanceModel()
-        model.nodes["b"]?.side = .right
+        // Pins from an earlier Balance (or the user) are not inputs: the
+        // second run recomputes over every root child.
+        model.nodes["a"]?.side = .right
+        model.nodes["b"]?.side = .left
         try MapCommand.balanceRoots(roots: ["root"]).apply(to: &model)
 
-        #expect(model.nodes["b"]?.side == .right, "a pinned child keeps its side")
         #expect(model.nodes["a"]?.side == .left)
+        #expect(model.nodes["b"]?.side == .right)
         #expect(model.nodes["c"]?.side == .right)
         #expect(model.nodes["d"]?.side == .left)
+    }
+
+    @Test func balanceIsRepeatableAndIdempotent() throws {
+        var model = balanceModel()
+        let first = try #require(MapCommand.balanceMap(in: model))
+        try first.apply(to: &model)
+        // Every child is pinned now, but Balance stays available for a
+        // later re-balance; a second pass would change nothing, so the
+        // builder correctly returns no undo step.
+        #expect(MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) == nil)
+
+        // A new branch changes the partition again.
+        add(&model, id: "e", parent: "root", title: "e")
+        // An earlier pin is ignored by the next pass.
+        model.nodes["e"]?.side = .left
+        #expect(MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) != nil)
     }
 
     @Test func balanceInverseRestoresEverySideExactly() throws {
@@ -99,7 +120,21 @@ struct StructuralCommandTests {
         try MapCommand.balanceRoots(roots: ["root"]).apply(to: &model)
         #expect(
             MapCommand.balanceMap(in: model) == nil,
-            "with every child pinned, Balance would register an empty undo step")
+            "an identical partition must not register an empty undo step")
+    }
+
+    @Test func balanceNeedsARootWithTwoChildren() throws {
+        var model = MapModel.emptyDocument(docID: "single")
+        add(&model, id: "root", parent: nil, title: "root")
+        model.roots = ["root"]
+        add(&model, id: "only", parent: "root", title: "only")
+
+        #expect(!MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) == nil)
+
+        add(&model, id: "second", parent: "root", title: "second")
+        #expect(MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) != nil)
     }
 
     // MARK: Sort Children

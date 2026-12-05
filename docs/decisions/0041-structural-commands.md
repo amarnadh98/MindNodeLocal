@@ -20,13 +20,16 @@ which nodes a side pin applies to.
 ## Decision
 
 1. **Balance persists the partition as side pins.** `balanceRoots`
-   replays §9's greedy partition per root (pinned children keep their
-   side; each free child in document order joins the lighter side) and
-   writes the result through `setSide`. The exact inverse is a grouped
-   snapshot of every root child's pre-state side. The menu action targets
-   every root in the document (`MapCommand.balanceMap(in:)`) and returns
-   no command when every child is already pinned, so a no-op never
-   registers an empty undo step.
+   replays §9's greedy partition per root (every root child in document
+   order joins the lighter side) and writes the result through
+   `setSide`. The exact inverse is a grouped snapshot of every root
+   child's pre-state side. The menu action targets every root with at
+   least two children (`MapCommand.balanceMap(in:)`) and returns no
+   command when the freshly computed partition already matches the
+   stored sides, so a no-op never registers an empty undo step.
+   Deliberately *not* a one-shot action: `MapCommand.canBalance(in:)`
+   keeps the menu item available after a pass, and a later Balance
+   recomputes from scratch (see the addendum).
 2. **Subtree extent is leaf rows in MapCore.** `MapCore` cannot measure
    text, so it cannot reproduce `MapLayout.predictedHeight`. The pure
    proxy is the number of leaf descendants (a leaf is 1 row): the tidy
@@ -59,11 +62,33 @@ through the existing single `validateMenuItem` chain, are denied on
 read-only documents, and appear in the Help cheat sheet automatically
 because that sheet walks the live menu.
 
+## Addendum (2026-12-06): Balance is repeatable
+
+The first implementation filtered roots down to those with an *unpinned*
+child and had `balanceRoots` respect existing pins. After one pass every
+root child is pinned, so `balanceMap` returned nil forever: the menu item
+disabled itself and a user who added a branch could not re-balance
+(ADR-0041's own "after ⌥⌘B every root child has a side" consequence
+made the next run a no-op).
+
+Balance now computes §9's greedy partition from scratch over **all**
+root children and rewrites their sides, ignoring pins from earlier
+passes (including the user's — Pin Side ▸ Automatic or a manual pin is
+not sticky; the layout's per-build alternation is unaffected). The
+builder returns a command only when the computed partition differs from
+the stored sides, so an identical re-run still registers no undo step.
+The availability rule is separate: `canBalance(in:)` is true whenever a
+root has at least two children, which keeps Edit ▸ Balance Map (⌥⌘B)
+enabled for a later re-balance even when the current sides happen to be
+balanced. Two children are the minimum where "left/right" means
+anything; a one-child root is left alone.
+
 ## Consequences
 
 - Balance is now stable and inspectable: after ⌥⌘B every root child has
-  a side, and Pin Side ▸ Automatic returns one to the automatic
-  partition. Pinned children are never moved by a later Balance.
+  a side. A later Balance re-partitions from scratch (pins are not
+  sticky), and Pin Side ▸ Automatic returns one to the automatic
+  partition.
 - Incremental layout marks a balanced root and its children dirty (the
   partition is a root-level input); sort dirties the parent; reset
   offsets needs no relayout because offsets apply after placement.

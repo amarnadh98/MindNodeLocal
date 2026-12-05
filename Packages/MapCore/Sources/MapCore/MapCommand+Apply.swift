@@ -277,26 +277,13 @@ extension MapCommand {
             var extents: [String: Int] = [:]
             for rootID in roots {
                 let children = model.nodes[rootID]?.children ?? []
-                var leftTotal = 0
-                var rightTotal = 0
-                var free: [String] = []
+                // A fresh partition every time: existing pins (including
+                // an earlier Balance's) are inputs to ignore, not results
+                // to preserve (F-EDT-11's repeatable Balance).
+                let partition = Self.balancedSides(
+                    childIDs: children, in: model, memo: &extents)
                 for childID in children {
-                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
-                    switch model.nodes[childID]?.side {
-                    case .left: leftTotal += extent
-                    case .right: rightTotal += extent
-                    case nil: free.append(childID)
-                    }
-                }
-                for childID in free {
-                    let extent = Self.subtreeRowExtent(childID, in: model, memo: &extents)
-                    if leftTotal <= rightTotal {
-                        model.nodes[childID]?.side = .left
-                        leftTotal += extent
-                    } else {
-                        model.nodes[childID]?.side = .right
-                        rightTotal += extent
-                    }
+                    model.nodes[childID]?.side = partition[childID]
                 }
             }
 

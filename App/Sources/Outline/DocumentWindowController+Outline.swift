@@ -58,6 +58,9 @@ extension DocumentWindowController {
         if window.isVisible {
             window.makeFirstResponder(mode == .map ? canvas : outlineController.outlineView)
         }
+        // SPEC §4.1: the strip rides under whichever main view shows.
+        attachStatusBar()
+        syncViewSwitcher()
         scheduleViewStateSave()
     }
 

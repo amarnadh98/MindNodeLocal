@@ -44,6 +44,45 @@ struct StructuralCommandTests {
         }
     }
 
+    @Test func balanceRemainsAvailableAndReRunsAfterANewBranch() throws {
+        let (document, controller) = try makeDocument()
+        defer { document.close() }
+        let rootID = try #require(document.model.roots.first)
+        var childIDs: [String] = []
+        for (title, leaves) in [("A", 3), ("B", 0), ("C", 2)] {
+            let childID = try addNode(title, parent: rootID, in: document)
+            childIDs.append(childID)
+            for leaf in 0..<leaves {
+                _ = try addNode("\(title)\(leaf)", parent: childID, in: document)
+            }
+        }
+        document.undoManager?.removeAllActions()
+        let item = NSMenuItem(
+            title: "Balance Map",
+            action: #selector(DocumentWindowController.balanceMapAction(_:)),
+            keyEquivalent: "")
+        #expect(controller.validateMenuItem(item), "available before the first pass")
+
+        controller.balanceMapAction(nil)
+        #expect(controller.validateMenuItem(item), "and after it — Balance is repeatable")
+
+        // An identical second pass registers no undo step.
+        document.undoManager?.removeAllActions()
+        controller.balanceMapAction(nil)
+        #expect(document.undoManager?.canUndo == false, "nothing moved, no empty step")
+
+        // A new branch re-partitions; one undo restores the previous
+        // pins exactly.
+        let newBranch = try addNode("D", parent: rootID, in: document)
+        let before = childIDs.map { document.model.nodes[$0]?.side }
+        document.undoManager?.removeAllActions()
+        controller.balanceMapAction(nil)
+        #expect(document.model.nodes[newBranch]?.side != nil)
+        document.undoManager?.undo()
+        #expect(childIDs.map { document.model.nodes[$0]?.side } == before)
+        #expect(document.model.nodes[newBranch]?.side == nil)
+    }
+
     // MARK: Sort Children (⌃⌥⌘A)
 
     @Test func sortChildrenAlphabeticallyIsOneUndoStep() throws {

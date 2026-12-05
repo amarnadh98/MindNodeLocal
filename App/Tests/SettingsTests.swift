@@ -43,6 +43,9 @@ struct SettingsTests {
     @Test func wiredKeysMatchTheOwningFeatures() {
         // The minimap row writes the SAME storage ⌥⌘M flips (F-CAN-6).
         #expect(AppSettings.showsMinimapKey == DocumentWindowController.minimapDefaultsKey)
+        // The status bar row writes the same storage View ▸ Show Status
+        // Bar flips (SPEC §4.1).
+        #expect(AppSettings.showsStatusBarKey == DocumentWindowController.statusBarDefaultsKey)
         // The hotkey row writes the Quick Entry spec's own key.
         #expect(AppSettings.quickEntryHotkeyKey == HotkeySpec.defaultsKey)
         // The restore-windows row writes AppKit's own key.
