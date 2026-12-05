@@ -81,6 +81,11 @@ targets:
         embed: true
       - target: SpotlightImporter
         embed: true
+      # F-INT-6 (ADR-0044): the macOS Share extension. It hands the app
+      # one payload over the `com.arbor.share` transfer pasteboard and
+      # opens x-arbor://capture; it never touches documents itself.
+      - target: ShareExtension
+        embed: true
       # F-INT-4: the bundled MCP helper (ADR-0030), embedded into
       # Contents/MacOS so the copied Claude config's absolute path works.
       - target: arbor-mcp
@@ -455,6 +460,46 @@ targets:
           NSExtensionAttributes:
             CSSupportedContentTypes:
               - com.arbor.map
+  # F-INT-6 (M8, ADR-0044): the macOS Share extension. Sends text, web
+  # links and images to Arbor; the sheet only chooses a title and a
+  # destination, and the app applies the payload through its command
+  # layer (one undo step). Links only MapAutomation, never canvas code.
+  ShareExtension:
+    type: app-extension
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_NAME: ShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).arbor.ShareExtension
+    entitlements:
+      path: Extensions/ShareExtension/ShareExtension.entitlements
+      properties:
+        # macOS loads app extensions only when they are sandboxed;
+        # pluginkit ignores an unsandboxed one whatever its signature.
+        com.apple.security.app-sandbox: true
+    sources:
+      - Extensions/ShareExtension
+    dependencies:
+      - package: MapAutomation
+    info:
+      path: Extensions/ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Arbor
+        CFBundleName: ArborShareExtension
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # F-INT-6: selected text, a web URL (or whole page), or one
+            # image. Finder shares a file as public.image, Safari as a
+            # URL/page, Notes as text.
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 1
 schemes:
   Arbor:
     build:

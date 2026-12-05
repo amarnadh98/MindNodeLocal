@@ -103,6 +103,7 @@ enum SampleMap {
                     "⌃⌥Space opens Quick Entry over any app",
                     "Type an indented list, then Create Map",
                     "Or append it to a recent map without switching windows",
+                    "Share ▸ Arbor sends text, links and images here from any app",
                 ],
                 note: nil),
             TourChapter(

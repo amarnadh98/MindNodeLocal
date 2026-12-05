@@ -7,6 +7,10 @@ import MapAutomation
 /// security-scoped bookmark (the sandbox keeps access across launches).
 enum AutomationSettings {
     static let inboxBookmarkKey = "ArborAutomationInboxBookmark"
+    /// A plain path fallback beside the bookmark (a bookmark can fail to
+    /// mint or resolve — a moved inbox must still be usable, and hosted
+    /// tests have no user-selected scope to bookmark).
+    static let inboxPathKey = "ArborAutomationInboxPath"
 
     static var stateDirectory: URL {
         AutomationPaths.appStateDirectory()
@@ -25,33 +29,57 @@ enum AutomationSettings {
     // MARK: inbox document (F-INT-6 "Add Selection to Arbor Inbox")
 
     /// The configured inbox document, resolving its security-scoped
-    /// bookmark (stale bookmarks refresh). `nil` when none is configured
-    /// or the bookmark no longer resolves.
+    /// bookmark (stale bookmarks refresh). Falls back to the stored path
+    /// when no bookmark resolves. `nil` when none is configured or the
+    /// file has moved away entirely.
     @discardableResult
     static func inboxURL() -> URL? {
-        guard let data = UserDefaults.standard.data(forKey: inboxBookmarkKey) else { return nil }
-        var stale = false
-        guard
-            let url = try? URL(
-                resolvingBookmarkData: data,
-                options: [.withSecurityScope],
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale)
-        else { return nil }
-        if stale, let refreshed = try? url.bookmarkData(options: .withSecurityScope) {
-            UserDefaults.standard.set(refreshed, forKey: inboxBookmarkKey)
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: inboxBookmarkKey) {
+            if let resolved = resolve(data, options: [.withSecurityScope]) {
+                if resolved.stale, let refreshed = try? resolved.url.bookmarkData(options: .withSecurityScope) {
+                    defaults.set(refreshed, forKey: inboxBookmarkKey)
+                }
+                return resolved.url
+            }
+            if let resolved = resolve(data, options: []) {
+                return resolved.url
+            }
         }
-        return url
+        guard let path = defaults.string(forKey: inboxPathKey), !path.isEmpty else {
+            return nil
+        }
+        let url = URL(fileURLWithPath: path)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     static func setInbox(url: URL) {
+        let defaults = UserDefaults.standard
         if let data = try? url.bookmarkData(options: .withSecurityScope) {
-            UserDefaults.standard.set(data, forKey: inboxBookmarkKey)
+            defaults.set(data, forKey: inboxBookmarkKey)
+        } else if let data = try? url.bookmarkData() {
+            defaults.set(data, forKey: inboxBookmarkKey)
         }
+        defaults.set(url.path, forKey: inboxPathKey)
     }
 
     static func clearInbox() {
         UserDefaults.standard.removeObject(forKey: inboxBookmarkKey)
+        UserDefaults.standard.removeObject(forKey: inboxPathKey)
+    }
+
+    /// One bookmark resolution with its staleness flag (nil when the
+    /// bookmark no longer resolves).
+    private static func resolve(
+        _ data: Data, options: URL.BookmarkResolutionOptions
+    ) -> (url: URL, stale: Bool)? {
+        var stale = false
+        guard
+            let url = try? URL(
+                resolvingBookmarkData: data, options: options, relativeTo: nil,
+                bookmarkDataIsStale: &stale)
+        else { return nil }
+        return (url, stale)
     }
 
     // MARK: MCP client config snippets (F-INT-4)

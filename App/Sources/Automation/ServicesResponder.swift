@@ -9,8 +9,9 @@ import MapCore
 /// "Inbox" node in the configured inbox document — one undo step (open
 /// document) or one atomic write (closed document), creating the Inbox
 /// node if the map has none. Declared in Info.plist `NSServices`.
-/// The Share extension (F-INT-6's second half) is out of scope for this
-/// slice; see the PR notes.
+/// The Share extension (F-INT-6's second half) reuses the same Inbox
+/// command through `ShareCapture`; its payload arrives on the
+/// `x-arbor://capture` route (ADR-0044).
 @MainActor
 final class ServicesResponder: NSObject {
     static let shared = ServicesResponder()
@@ -96,48 +97,11 @@ final class ServicesResponder: NSObject {
     }
 
     /// The find-or-create + insert command, pure over the current model.
+    /// The Inbox semantics live in `ShareCapture` (MapAutomation) so the
+    /// Share extension's "Inbox map" destination lands identically.
     static func inboxCommand(text: String, in model: MapModel) throws -> MapCommand {
-        // An existing "Inbox" node (case-insensitive title match, any
-        /// depth) wins; a root named Inbox is the preferred home.
-        let inboxNode = Self.existingInboxNode(in: model)
-        if let inboxNode,
-            let insert = try OutlineConversion.insertCommand(
-                fromText: text, parent: inboxNode,
-                index: model.nodes[inboxNode]?.children.count ?? 0, in: model)
-        {
-            return insert
-        }
-        // No Inbox node: create one as a root, then append under it —
-        // still ONE grouped command. The insert is validated against the
-        // post-add state (a working copy), since the group applies the
-        // addRoot first.
-        let inbox = Node(id: UUID().uuidString, title: NodeTitle(text: "Inbox"))
-        var working = model
-        try MapCommand.addRoot(index: nil, node: inbox).apply(to: &working)
-        if let insert = try OutlineConversion.insertCommand(
-            fromText: text, parent: inbox.id, index: 0, in: working)
-        {
-            return .group(
-                name: "Add to Inbox",
-                commands: [
-                    .addRoot(index: nil, node: inbox),
-                    insert,
-                ])
-        }
-        return .addRoot(index: nil, node: inbox)
-    }
-
-    /// The node titled "Inbox", preferring a root.
-    static func existingInboxNode(in model: MapModel) -> String? {
-        if let rootID = model.roots.first(where: {
-            model.nodes[$0]?.title.text.caseInsensitiveCompare("Inbox") == .orderedSame
-        }) {
-            return rootID
-        }
-        return
-            model.nodes.first {
-                $0.value.title.text.caseInsensitiveCompare("Inbox") == .orderedSame
-            }?.key
+        try ShareCapture.inboxCommand(
+            for: SharePayload(destination: .inbox, content: .text(text)), in: model)
     }
 
     private func presentError(_ message: String) {
