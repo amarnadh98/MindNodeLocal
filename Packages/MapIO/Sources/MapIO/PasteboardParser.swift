@@ -173,16 +173,57 @@ public enum PasteboardParser {
 
     /// Pastes external text under `parent` at `index`. Plain-text and
     /// Markdown pastes carry no per-node style overrides, so `keepStyle`
-    /// makes no difference for them.
+    /// makes no difference for them. `format` forces the parser when the
+    /// pasteboard declared a format explicitly (a Markdown/OPML drop);
+    /// nil auto-detects from the text.
     public static func pasteCommand(
         fromText text: String,
         parent: String?,
         index: Int,
         keepStyle: Bool = false,
+        format: PasteFormat? = nil,
         in target: MapModel
     ) throws -> MapCommand? {
-        guard let subtrees = parseText(text) else { return nil }
+        guard let subtrees = parseText(text, format: format) else { return nil }
         return try insertCommand(subtrees, parent: parent, index: index, keepStyle: keepStyle, in: target)
+    }
+
+    /// A URL dropped on the canvas or the outline becomes one link node
+    /// (SPEC §6.2): the title is the pasteboard's page title when it
+    /// provided one, otherwise the URL itself. The link is normalized
+    /// (a missing scheme becomes `https://`) and stored on `Node.link`.
+    /// `nil` for an empty or unparseable URL.
+    public static func urlSubtree(url: String, title: String? = nil) -> PastedSubtree? {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let link = normalizedLink(trimmed)
+        guard URL(string: link) != nil else { return nil }
+        let display = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = display.isEmpty ? trimmed : display
+        return PastedSubtree(
+            snapshot: Node(id: "", title: NodeTitle(text: text), link: link))
+    }
+
+    /// The `insertSubtrees` command for a dropped URL (one link node as
+    /// `parent`'s last child, or a root when `parent` is nil).
+    public static func urlCommand(
+        url: String,
+        title: String? = nil,
+        parent: String?,
+        index: Int,
+        in target: MapModel
+    ) throws -> MapCommand? {
+        guard let subtree = urlSubtree(url: url, title: title) else { return nil }
+        return try insertCommand([subtree], parent: parent, index: index, in: target)
+    }
+
+    /// `scheme://…` when the URL already carries a scheme, else
+    /// `https://` + the text (SPEC §6.2 links, ⌘K's auto-https rule).
+    private static func normalizedLink(_ text: String) -> String {
+        if let components = URLComponents(string: text), components.scheme != nil {
+            return text
+        }
+        return "https://\(text)"
     }
 
     // MARK: Detection helpers

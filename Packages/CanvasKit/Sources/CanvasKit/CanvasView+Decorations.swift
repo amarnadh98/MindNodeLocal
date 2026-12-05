@@ -463,6 +463,9 @@ final class DecorationActions {
     var onResizeImage: ((String, CGSize) -> Void)?
     var onQuickLookImage: ((String) -> Void)?
     var onDropFiles: ((_ urls: [URL], _ nodeID: String?) -> Void)?
+    var onDropText:
+        ((_ text: String, _ format: CanvasDropTextFormat, _ nodeID: String?, _ modelPoint: CGPoint) -> Void)?
+    var onDropURL: ((_ url: String, _ title: String?, _ nodeID: String?, _ modelPoint: CGPoint) -> Void)?
     var highlight: HighlightMode?
     var filterMastery: MasteryReport?
     var filterNow = Date()
