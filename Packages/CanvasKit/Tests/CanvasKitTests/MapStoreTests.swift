@@ -72,10 +72,11 @@ struct MapStoreTests {
         #expect(store.model.nodes["a"]?.title.text == "second")
     }
 
-    @Test func consecutiveSetNotesOnTheSameNodeCoalesceIntoOneUndoStep() throws {
+    @Test func consecutiveSetNotesInOneSessionCoalesceIntoOneUndoStep() throws {
         let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
-        try store.perform(.setNote(id: "a", note: "first"))
-        try store.perform(.setNote(id: "a", note: "second"))
+        let session = NoteEditSessionToken()
+        try store.perform(.setNote(id: "a", note: "first"), author: .user, noteSession: session)
+        try store.perform(.setNote(id: "a", note: "second"), author: .user, noteSession: session)
 
         // One undo step restores the note the session started with.
         store.undoManager.undo()
@@ -84,11 +85,39 @@ struct MapStoreTests {
         #expect(store.model.nodes["a"]?.note == "second")
     }
 
-    @Test func closingTheNoteSessionOpensANewUndoStep() throws {
+    @Test func setNotesWithoutANoteSessionNeverCoalesce() throws {
+        // Find & Replace / AI / automation pass no token: each press is
+        // its own undo step, never merged into an open note session.
         let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
         try store.perform(.setNote(id: "a", note: "first"))
-        store.closeEditSession()
         try store.perform(.setNote(id: "a", note: "second"))
+
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == "first")
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == nil)
+        #expect(!store.undoManager.canUndo)
+    }
+
+    @Test func setNotesFromDifferentSessionsNeverCoalesce() throws {
+        let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
+        try store.perform(
+            .setNote(id: "a", note: "first"), author: .user,
+            noteSession: NoteEditSessionToken())
+        try store.perform(
+            .setNote(id: "a", note: "second"), author: .user,
+            noteSession: NoteEditSessionToken())
+
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == "first", "a second session is its own step")
+    }
+
+    @Test func closingTheNoteSessionOpensANewUndoStep() throws {
+        let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
+        let session = NoteEditSessionToken()
+        try store.perform(.setNote(id: "a", note: "first"), author: .user, noteSession: session)
+        store.closeEditSession()
+        try store.perform(.setNote(id: "a", note: "second"), author: .user, noteSession: session)
 
         // The second session is its own step: undo returns the first
         // session's text, not the pre-note state.

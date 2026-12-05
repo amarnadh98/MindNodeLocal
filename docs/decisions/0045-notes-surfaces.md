@@ -34,24 +34,47 @@ styling while keeping plain Markdown as the stored format.
 2. **Three surfaces share ONE editor.** `NoteEditorViewController`
    hosts a TextKit 2 `NSTextView` and is used by the popover, the
    detached `NSWindow` and the sidebar. The popover's Detach button
-   hands its live text to the floating window **without committing**,
-   so typing → detach → close is still one editing session. The floating
-   window is bound to its node id, titled with the node text and follows
-   title changes; it is not a second selection follower.
+   hands its live text **and its session token** to the floating window
+   **without committing**, so typing → detach → close is still one
+   editing session. Detaching while a window for that node is already
+   open hands the live text to that window (it adopts the token) instead
+   of focusing it on a stale note and dropping the hand-off. The
+   floating window is bound to its node id, titled with the node text
+   and follows title changes; it is not a second selection follower.
 3. **Plain Markdown is the stored text; the editor styles it live.**
    `MarkdownNoteStyler` applies attributes on every change — headings,
    bold, italic, inline/fenced code, quotes, task lists, bullets, links,
    strikethrough — and dims the syntax markers instead of removing them.
    Hiding markup would desynchronise the caret from the stored string;
    keeping it visible guarantees that what saves is exactly what was
-   edited. Dynamic system colours keep light/dark correct.
-4. **One editing session is one undo step.** `NoteEditingSession`
-   commits on ~1 s idle, focus loss, selection change and surface
-   close. `MapCommand.continuesEdit` now coalesces consecutive
-   `setNote`s on the same node, so the idle/focus commits share the
-   session's first inverse; the session's end calls
-   `MapStore.closeEditSession()`, giving the next session a fresh step.
-   The committed text is never dropped on click-away.
+   edited. Dynamic system colours keep light/dark correct. The regexes
+   are compiled once, and typing restyles only the affected paragraph
+   (expanded to the enclosing fenced code block), not the whole note;
+   IME marked-text composition defers both styling and the session
+   update until the composition commits.
+4. **One editing session is one undo step, scoped by an explicit
+   token.** `NoteEditingSession` commits on ~1 s idle, focus loss,
+   selection change and surface close. Every commit carries the
+   session's `NoteEditSessionToken`; `MapStore` coalesces consecutive
+   `setNote`s only when both the node **and** the token match.
+   `MapCommand.continuesEdit` therefore never merges an unrelated
+   `setNote` — Find & Replace, an AI summary, automation — into an open
+   note session, nor two consecutive Replace presses together. The
+   session's end calls `MapStore.closeEditSession()`, giving the next
+   session a fresh step. The committed text is never dropped on
+   click-away.
+   - **Save/quit flush.** `MapDocument.fileWrapper` (every save,
+     autosave included) and `applicationShouldTerminate` flush every
+     open note surface first: pending text is committed without ending
+     its session, so a write or a quit can never lose a keystroke and
+     the commit dirties the document so AppKit prompts.
+   - **A save is also an undo-step boundary** for an open note session
+     (`closeEditSession()` after the flush). This is deliberate and
+     unavoidable: `NSDocument`'s change-count tracking advances only
+     when a new undo group closes, so an undo group that spanned a save
+     would let undoing past the save point look clean while the model
+     differs from the file. Text typed after a save is therefore its
+     own step; the text before the save is never lost.
 5. **Deletion is a first-class state.** A store change refreshes every
    surface: the sidebar clears to its empty state when its node is
    deleted, the popover closes, and a detached window closes without a
@@ -60,20 +83,35 @@ styling while keeping plain Markdown as the stored format.
 6. **Persistent, non-colliding chrome.** View ▸ Notes Sidebar uses
    ⌥⌘N (grep-checked against the live menu) and persists in
    `DocumentPreferences.notesSidebarVisible`, matching the inspector's
-   ⌥⌘I behaviour.
+   ⌥⌘I behaviour. Hiding the sidebar ends its session and forgets its
+   node binding; showing it always (re)binds a session for the current
+   selection, so ⌥⌘N twice never leaves typing aimed at a dead session.
+7. **External changes never leave a stale surface.** When the model's
+   note changes under an open surface (AI, undo/redo, another surface,
+   automation), the session's baseline always follows the model. A
+   surface with no pending local text adopts the external text even
+   while it has focus; a surface with pending text keeps its live text
+   and commits it as the deliberate last writer. An external
+   `replaceText` also clears the text view's local typing undo stack so
+   ⌘Z can never step into pre-replace text.
+
 
 ## Consequences
 
 - Notes are reachable without a modal popover: the sidebar is a
   selection-following editor, and the floating window keeps one node's
   note on screen while the user works elsewhere.
-- The editor is keyboard/VoiceOver-accessible (labelled text view,
-  labelled Detach button) and inherits find, spell check and the
-  standard text-editing machinery.
-- `MapCore` and `CanvasKit` gain no AppKit dependency; the only
-  package change is the `setNote` coalescing rule, covered by store
-  tests. Hosted tests cover selection following, the one-step session,
-  detach hand-off, close-time commit and deleted-node behaviour.
+- The editor is keyboard/VoiceOver-accessible (the text view's label
+  names the node, the Detach button is labelled) and inherits find,
+  spell check and the standard text-editing machinery; ⌘-click opens a
+  link from the editable note.
+- `MapCore` and `CanvasKit` gain no AppKit dependency; the package
+  change is the token-scoped `setNote` coalescing rule, covered by store
+  tests. Hosted tests cover selection following, hide→show rebinding,
+  the one-step session, detach hand-off (including into an already-open
+  window), save-time flushing, external-change reconciliation while
+  focused, deleted-node behaviour, partial restyling and the 50k-
+  character keystroke budget.
 - Per SPEC §8.3, markup hiding on caret exit is deliberately not
   implemented yet; the marker-dimming pass is the documented, robust
   step toward it and a later styling pass can hide markers without

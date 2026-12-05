@@ -56,11 +56,16 @@ final class NotesSidebarController {
         guard let host = host, host.window != nil else { return }
         if isVisible {
             endSession()
+            // Forget the binding: the pane is gone, and a later show
+            // must bind a fresh session for whatever is selected then.
+            currentNodeID = nil
             host.inspector.removeNotesPane()
             DocumentPreferences.notesSidebarVisible = false
         } else {
             host.inspector.installNotesPane(editor, collapsed: false)
             DocumentPreferences.notesSidebarVisible = true
+            // Always (re)bind the current selection: the session was
+            // ended when the pane was last hidden.
             selectionDidChange()
         }
         host.documentToolbar?.validateVisibleItems()
@@ -79,10 +84,12 @@ final class NotesSidebarController {
 
     /// The canvas selection changed (or the pane just appeared): flush
     /// the previous node's session and load the new selection's note.
+    /// A missing session for the current node (hide → show, install
+    /// path) always rebinds, so keystrokes never land on a dead session.
     func selectionDidChange() {
         guard isVisible, let host, let store = host.store else { return }
         let selected = host.canvas.selection.sorted().first
-        if selected != currentNodeID {
+        if selected != currentNodeID || (selected != nil && session == nil) {
             session?.end()
             session = nil
             currentNodeID = selected
@@ -109,15 +116,27 @@ final class NotesSidebarController {
             return
         }
         editor.setNodeSubtitle(node.title.text)
-        guard !editor.isEditing else { return }
+        // Keep the session baseline in step with the model even while
+        // this editor has focus: a no-pending-edit surface adopts an
+        // external change (AI, undo, another surface); a surface with
+        // pending local text keeps it as the deliberate last write.
         let note = node.note ?? ""
-        session?.syncExternally(note)
-        editor.refreshText(note)
+        let shouldAdopt = session?.reconcileExternalChange(note) ?? true
+        if shouldAdopt {
+            editor.refreshText(note)
+        }
     }
 
     /// Window close / document close: flush and end the session.
     func close() {
         endSession()
+    }
+
+    /// Commit pending text without ending the session — the document's
+    /// save / quit flush (F-DOC-2: a save must never drop uncommitted
+    /// note text, and the commit dirties the document so AppKit prompts).
+    func flushPendingText() {
+        session?.commitNow()
     }
 
     private func loadCurrentNode() {
@@ -131,7 +150,9 @@ final class NotesSidebarController {
         session = NoteEditingSession(
             nodeID: id,
             text: node.note ?? "",
-            commit: { [weak host] nodeID, text in host?.commitNote(id: nodeID, text: text) },
+            commit: { [weak host] nodeID, text, token in
+                host?.commitNote(id: nodeID, text: text, session: token)
+            },
             sessionEnded: { [weak host] in host?.endNoteSession() }
         )
     }

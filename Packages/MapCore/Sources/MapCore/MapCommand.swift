@@ -36,6 +36,20 @@ public struct InsertionAnchor: Sendable, Equatable, Hashable {
     }
 }
 
+/// Identifies ONE note editing session for undo coalescing (F-CNT-1,
+/// F-DOC-2). The note surfaces mint a token when a session opens and
+/// pass it with every `setNote` commit; the store coalesces consecutive
+/// `setNote`s only when their tokens are equal. An unrelated `setNote`
+/// — Find & Replace, an AI summary, automation — passes no token, so it
+/// can never merge into (or with) an open note session.
+public struct NoteEditSessionToken: Hashable, Sendable {
+    private let raw: UUID
+
+    public init() {
+        raw = UUID()
+    }
+}
+
 /// A reversible mutation of a `MapModel` (SPEC §11.1: every change to a map
 /// goes through a `MapCommand` with an inverse). Commands are self-contained
 /// values: they carry everything needed to apply **and** to invert, so undo
@@ -302,19 +316,31 @@ public indirect enum MapCommand: Sendable, Equatable {
     /// session; F-CNT-1: a note session's idle commits do the same until
     /// the host closes it).
     public static func continuesEdit(previousForward: MapCommand, nextForward: MapCommand) -> Bool {
-        // A note editing session commits on idle and on focus loss while
-        // staying one undo step (F-CNT-1, F-DOC-2): the host closes the
-        // session at its end, so consecutive `setNote`s on the same node
-        // coalesce exactly while that session is open.
-        if case .setNote(let idPrevious, _) = previousForward,
-            case .setNote(let idNext, _) = nextForward
-        {
-            return idPrevious == idNext
+        continuesEdit(
+            previousForward: previousForward, nextForward: nextForward,
+            previousSession: nil, nextSession: nil)
+    }
+
+    /// Token-aware form of `continuesEdit`. A `setNote` coalesces only
+    /// when BOTH commits belong to the same explicit note editing
+    /// session; a nil token (Find & Replace, AI, automation) always
+    /// registers its own undo step. `editText` keeps its node-scoped
+    /// coalescing (the overlay title editor owns its session implicitly).
+    public static func continuesEdit(
+        previousForward: MapCommand,
+        nextForward: MapCommand,
+        previousSession: NoteEditSessionToken?,
+        nextSession: NoteEditSessionToken?
+    ) -> Bool {
+        switch (previousForward, nextForward) {
+        case (.setNote(let previousID, _), .setNote(let nextID, _)):
+            guard let previousSession, let nextSession else { return false }
+            return previousID == nextID && previousSession == nextSession
+        case (.editText(let previousID, _), .editText(let nextID, _)):
+            return previousID == nextID
+        default:
+            return false
         }
-        guard case .editText(let idPrevious, _) = previousForward,
-            case .editText(let idNext, _) = nextForward
-        else { return false }
-        return idPrevious == idNext
     }
 
     /// Builds a duplication of `id`'s subtree with fresh ids, inserted as

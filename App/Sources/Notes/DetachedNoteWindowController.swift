@@ -1,4 +1,5 @@
 import AppKit
+import MapCore
 
 /// The detachable floating note window (F-CNT-1): the popover's Detach
 /// button (or View ▸ for a node with a note) opens this window, which
@@ -22,14 +23,15 @@ final class DetachedNoteWindowController: NSWindowController, NSWindowDelegate {
         nodeTitle: String,
         note: String?,
         committedText: String,
-        commit: @escaping (_ nodeID: String, _ text: String) -> Void,
+        sessionToken: NoteEditSessionToken = NoteEditSessionToken(),
+        commit: @escaping (_ nodeID: String, _ text: String, _ session: NoteEditSessionToken) -> Void,
         sessionEnded: @escaping () -> Void
     ) {
         self.nodeID = nodeID
         self.editor = NoteEditorViewController(chrome: .window)
         self.session = NoteEditingSession(
             nodeID: nodeID, text: note ?? "", committedText: committedText,
-            commit: commit, sessionEnded: sessionEnded)
+            sessionToken: sessionToken, commit: commit, sessionEnded: sessionEnded)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 380, height: 340),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -65,10 +67,31 @@ final class DetachedNoteWindowController: NSWindowController, NSWindowDelegate {
         editor.refreshNodeTitle(title)
     }
 
-    /// An external model change (undo/redo, AI, another surface): show
-    /// the model's text unless the user is typing here.
+    /// An external model change (undo/redo, AI, another surface): adopt
+    /// it when this surface has no pending text; keep the live local
+    /// text (and move the baseline) when both changed.
     func updateExternalText(_ note: String?) {
-        editor.refreshText(note ?? "")
+        let text = note ?? ""
+        if session.reconcileExternalChange(text) {
+            editor.refreshText(text)
+        }
+    }
+
+    /// Commits pending text without ending the session (the document's
+    /// save/quit flush).
+    func flushPendingText() {
+        session.commitNow()
+    }
+
+    /// Receives another surface's Detach hand-off: continue the sender's
+    /// session token, show its live text and focus the window. Never
+    /// drops text when a window for this node is already open.
+    func adoptTransferredText(_ text: String, token: NoteEditSessionToken) {
+        session.adopt(sessionToken: token)
+        editor.text = text
+        session.updateText(text)
+        window?.makeKeyAndOrderFront(nil)
+        editor.focusEditor()
     }
 
     /// The node is gone: close without writing a note to nowhere.

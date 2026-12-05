@@ -37,6 +37,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AutomationRuntime.stop()
     }
 
+    /// Before AppKit's unsaved-document review: commit every open note
+    /// editor's live text (F-DOC-2). The commit dirties its document, so
+    /// AppKit prompts instead of quitting with a note one keystroke
+    /// behind. Never test-host fatal: documents in tests are closed by
+    /// the tests themselves.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for case let document as MapDocument in NSDocumentController.shared.documents {
+            document.flushOpenNoteEditors()
+        }
+        return .terminateNow
+    }
+
     /// Window ▸ Library (⇧⌘L, SPEC §4). AppKit calls delegate actions on
     /// the main thread; the annotation is for the compiler.
     @MainActor @objc func showLibraryAction(_ sender: Any?) {

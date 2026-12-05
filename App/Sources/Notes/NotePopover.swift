@@ -1,4 +1,5 @@
 import AppKit
+import MapCore
 
 /// ⇧⌘K's note popover (F-CNT-1): the shared Markdown editor anchored
 /// to the node, plus the Detach button that hands the live text to a
@@ -9,10 +10,10 @@ import AppKit
 @MainActor
 final class NotePopoverHolder: NSObject, NSPopoverDelegate {
     let nodeID: String
-    /// The detach hand-off: the live text, taken out of this surface
-    /// without committing so the floating window can continue the same
-    /// undo session.
-    var onDetach: ((_ nodeID: String, _ text: String) -> Void)?
+    /// The detach hand-off: the live text plus its session token, taken
+    /// out of this surface without committing so the floating window can
+    /// continue the same undo session.
+    var onDetach: ((_ nodeID: String, _ handoff: NoteSessionHandoff) -> Void)?
 
     private let editor: NoteEditorViewController
     private let session: NoteEditingSession
@@ -22,7 +23,7 @@ final class NotePopoverHolder: NSObject, NSPopoverDelegate {
     init(
         nodeID: String,
         note: String?,
-        commit: @escaping (_ nodeID: String, _ text: String) -> Void,
+        commit: @escaping (_ nodeID: String, _ text: String, _ session: NoteEditSessionToken) -> Void,
         sessionEnded: @escaping () -> Void
     ) {
         self.nodeID = nodeID
@@ -60,16 +61,23 @@ final class NotePopoverHolder: NSObject, NSPopoverDelegate {
         popover.close()
     }
 
+    /// Commits pending text without ending the session: the document's
+    /// save/quit flush (no live popover text is ever dropped).
+    func flushPendingText() {
+        session.commitNow()
+    }
+
     /// The Detach button: take the live text out of this session
-    /// without committing, close the popover and open the floating
-    /// window on the same text. The undo group stays open, so the
-    /// detached session is still one undo step with what was typed here.
+    /// without committing, close the popover and open (or hand to) the
+    /// floating window on the same text and the same session token. The
+    /// undo group stays open, so the detached session is still one undo
+    /// step with what was typed here.
     func detach() {
         guard !didDetach else { return }
         didDetach = true
-        let transferred = session.transferOut()
+        let handoff = session.transferOut()
         popover.close()
-        onDetach?(nodeID, transferred)
+        onDetach?(nodeID, handoff)
     }
 
     /// Click-away, Esc or the close button: flush the session and close

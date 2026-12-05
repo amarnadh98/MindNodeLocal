@@ -177,10 +177,19 @@ final class MapDocument: NSDocument {
     }
 
     override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
+        // F-DOC-2: an inline note editor holds its live text in a
+        // session until focus loss. Commit every open surface BEFORE the
+        // model is read, so a save or autosave never writes a note that
+        // is one keystroke behind.
+        flushOpenNoteEditors()
         let model = store.model
         // Every save (autosave included) ends the open typing session, so
         // further typing on the same node closes a fresh undo group and
-        // re-dirties the document.
+        // re-dirties the document. This is also an undo-step boundary for
+        // a note session: NSDocument's change-count tracking only
+        // advances when a new undo group closes, and a group cannot span
+        // a save without making an undo-to-saved-state look dirty again
+        // (ADR-0045).
         store.closeEditSession()
         let current = meta ?? PackageMeta(appVersion: AppIdentity.appVersion, docID: model.docID)
         let updated = PackageMeta(
@@ -220,6 +229,17 @@ final class MapDocument: NSDocument {
     /// the `writeSafely` override (NSDocument exposes no direct "is this
     /// an autosave" query).
     nonisolated(unsafe) private var currentSaveOperation: NSDocument.SaveOperationType?
+
+    /// Commits every open note editor's pending text (sidebar, popover,
+    /// floating windows) without ending its session. Called before each
+    /// save/autosave and on application termination (F-DOC-2): no note
+    /// text is ever dropped by a write or a quit, and the commit marks
+    /// the document dirty so AppKit can prompt before exiting.
+    func flushOpenNoteEditors() {
+        for case let controller as DocumentWindowController in windowControllers {
+            controller.flushNoteSurfaces()
+        }
+    }
 
     override func writeSafely(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType

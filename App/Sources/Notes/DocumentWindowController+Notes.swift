@@ -29,24 +29,35 @@ extension DocumentWindowController {
         let holder = NotePopoverHolder(
             nodeID: id,
             note: node.note,
-            commit: { [weak self] nodeID, text in self?.commitNote(id: nodeID, text: text) },
+            commit: { [weak self] nodeID, text, token in
+                self?.commitNote(id: nodeID, text: text, session: token)
+            },
             sessionEnded: { [weak self] in self?.endNoteSession() }
         )
-        holder.onDetach = { [weak self] nodeID, text in
+        holder.onDetach = { [weak self] nodeID, handoff in
             guard let self else { return }
             self.notePopoverHolder = nil
-            self.openDetachedNote(nodeID: nodeID, text: text)
+            self.openDetachedNote(
+                nodeID: nodeID, text: handoff.text, sessionToken: handoff.token)
         }
         notePopoverHolder = holder
         holder.present(anchor: canvas.viewRect(of: id) ?? canvas.bounds, of: canvas)
     }
 
     /// The Detach destination (and the window's own door): a floating
-    /// note window bound to `nodeID`, titled with the node text.
-    func openDetachedNote(nodeID: String, text: String? = nil) {
+    /// note window bound to `nodeID`, titled with the node text. A
+    /// hand-off (`text` + its session token) hands live text to an
+    /// already-open window instead of dropping it.
+    func openDetachedNote(
+        nodeID: String, text: String? = nil, sessionToken: NoteEditSessionToken? = nil
+    ) {
         guard let store = contentStore, let node = store.model.nodes[nodeID] else { return }
         if let existing = detachedNoteWindows[nodeID] {
-            existing.window?.makeKeyAndOrderFront(nil)
+            if let text, let sessionToken {
+                existing.adoptTransferredText(text, token: sessionToken)
+            } else {
+                existing.window?.makeKeyAndOrderFront(nil)
+            }
             return
         }
         let controller = DetachedNoteWindowController(
@@ -54,7 +65,10 @@ extension DocumentWindowController {
             nodeTitle: node.title.text,
             note: text ?? node.note,
             committedText: node.note ?? "",
-            commit: { [weak self] nodeID, text in self?.commitNote(id: nodeID, text: text) },
+            sessionToken: sessionToken ?? NoteEditSessionToken(),
+            commit: { [weak self] nodeID, text, token in
+                self?.commitNote(id: nodeID, text: text, session: token)
+            },
             sessionEnded: { [weak self] in self?.endNoteSession() }
         )
         controller.onClose = { [weak self] in
@@ -66,14 +80,16 @@ extension DocumentWindowController {
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// One `setNote` (the command validates the node, so a stale
-    /// surface can never write into a deleted node). Consecutive notes
-    /// in an open session coalesce in the store into one undo step.
-    func commitNote(id: String, text: String) {
+    /// One `setNote` (the command validates the node, so a stale surface
+    /// can never write into a deleted node). Consecutive commits that
+    /// carry the same note session token coalesce in the store into one
+    /// undo step; unrelated `setNote`s (Find & Replace, AI) never merge.
+    func commitNote(id: String, text: String, session: NoteEditSessionToken) {
         guard let store = contentStore, store.model.nodes[id] != nil else { return }
         let normalized = text.isEmpty ? nil : text
         guard store.model.nodes[id]?.note != normalized else { return }
-        try? store.perform(.setNote(id: id, note: normalized))
+        try? store.perform(
+            .setNote(id: id, note: normalized), author: .user, noteSession: session)
     }
 
     /// Closes the store's coalescing window: the next editing session
@@ -97,6 +113,20 @@ extension DocumentWindowController {
             }
             controller.updateNodeTitle(node.title.text)
             controller.updateExternalText(node.note)
+        }
+    }
+
+    /// Every open note surface commits its pending text NOW, without
+    /// ending its session (F-DOC-2). The document calls this before a
+    /// save/autosave writes the model and on quit, so uncommitted note
+    /// text is never lost and the commit dirties the document (AppKit
+    /// then prompts on quit). A drag-collapsed sidebar still counts:
+    /// its session may hold text typed before the collapse.
+    func flushNoteSurfaces() {
+        notesSidebar.flushPendingText()
+        notePopoverHolder?.flushPendingText()
+        for controller in detachedNoteWindows.values {
+            controller.flushPendingText()
         }
     }
 

@@ -9,9 +9,35 @@ import AppKit
 /// (robustness over a hiding pass), and the same text is what saves.
 ///
 /// Pure attribute work: the styler never changes characters and never
-/// touches the selection.
+/// touches the selection. The regexes are compiled once (the old code
+/// recompiled six per keystroke) and typing restyles only the edited
+/// paragraph(s), expanded to the enclosing fenced code block, instead
+/// of the whole document.
 enum MarkdownNoteStyler {
     static let baseFontSize: CGFloat = 13
+
+    /// One compiled pattern per Markdown construct (`NSRegularExpression`
+    /// is immutable and Sendable), compiled once instead of per keystroke.
+    private static let linkRegex = compiled(
+        #"\[([^\]\n]*)\]\(([^)\n]+)\)"#)
+    private static let codeSpanRegex = compiled(#"(?<!`)`([^`\n]+)`(?!`)"#)
+    private static let boldRegex = compiled(
+        #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#)
+    private static let italicStarRegex = compiled(
+        #"(?<!\*)\*(?!\*)(?=\S)(.+?)(?<=\S)\*(?!\*)"#)
+    private static let italicUnderscoreRegex = compiled(
+        #"(?<!_)_(?!_)(?=\S)(.+?)(?<=\S)_(?!_)"#)
+    private static let strikethroughRegex = compiled(
+        #"~~(?=\S)(.+?)(?<=\S)~~"#)
+
+    private static func compiled(_ pattern: String) -> NSRegularExpression {
+        do {
+            return try NSRegularExpression(pattern: pattern)
+        } catch {
+            // A compile-time constant pattern can only fail in development.
+            preconditionFailure("invalid Markdown note pattern: \(pattern)")
+        }
+    }
 
     /// The editor's base attributes (one font, one text colour and the
     /// line rhythm every block starts from).
@@ -26,14 +52,27 @@ enum MarkdownNoteStyler {
         ]
     }
 
-    /// Applies the full Markdown style over `storage`.
+    /// Applies the full Markdown style over `storage` (open, revert,
+    /// programmatic replace).
     static func apply(to storage: NSTextStorage) {
+        apply(to: storage, editedRange: nil)
+    }
+
+    /// Applies the Markdown style over the paragraph(s) `editedRange`
+    /// touches (typing), or the whole storage when it is nil/unknown.
+    /// A fenced code block is always restyled as a unit so the block's
+    /// monospaced face and background never split at the edit.
+    static func apply(to storage: NSTextStorage, editedRange: NSRange?) {
         guard storage.length > 0 else { return }
-        let full = NSRange(location: 0, length: storage.length)
+        let text = storage.string as NSString
+        let range =
+            editedRange.map { restyleRange(for: $0, in: text) }
+            ?? NSRange(location: 0, length: text.length)
+        guard range.length > 0 else { return }
         storage.beginEditing()
-        storage.setAttributes(baseAttributes(), range: full)
-        styleBlocks(in: storage)
-        styleInline(in: storage)
+        storage.setAttributes(baseAttributes(), range: range)
+        styleBlocks(in: storage, range: range)
+        styleInline(in: storage, range: range)
         storage.endEditing()
     }
 
@@ -63,35 +102,87 @@ enum MarkdownNoteStyler {
         return storage.attributes(at: clamped, effectiveRange: nil)
     }
 
+    // MARK: range selection
+
+    /// The full line range(s) an edit touched, expanded to the whole
+    /// fenced code block when the edit lands inside one. `editedRange`
+    /// can include the newline that joined/split two paragraphs, so both
+    /// the first and the last character's lines are included.
+    private static func restyleRange(for editedRange: NSRange, in text: NSString) -> NSRange {
+        let length = text.length
+        guard length > 0 else { return NSRange(location: 0, length: 0) }
+        let location = min(max(editedRange.location, 0), length)
+        let anchor = NSRange(location: min(location, length - 1), length: 0)
+        var range = text.lineRange(for: anchor)
+        if editedRange.length > 0 {
+            let last = min(max(location + editedRange.length - 1, 0), length - 1)
+            range = NSUnionRange(range, text.lineRange(for: NSRange(location: last, length: 0)))
+        }
+        // Also take the line at the end boundary: typing Return splits a
+        // paragraph and joining lines restyles both sides of the seam.
+        let seam = min(NSMaxRange(range), length - 1)
+        range = NSUnionRange(range, text.lineRange(for: NSRange(location: seam, length: 0)))
+        if let fence = fencedBlock(containing: range, in: text) {
+            range = NSUnionRange(range, fence)
+        }
+        return NSIntersectionRange(range, NSRange(location: 0, length: length))
+    }
+
+    /// The fenced code block (opening fence line through closing fence
+    /// line, or the end of the text when unclosed) intersecting `range`.
+    private static func fencedBlock(containing range: NSRange, in text: NSString) -> NSRange? {
+        // Cheap gate: no fence marker up to the range, no block to find.
+        let probeLength = min(NSMaxRange(range) + 3, text.length)
+        guard probeLength > 0,
+            text.range(of: "```", options: [], range: NSRange(location: 0, length: probeLength))
+                .location != NSNotFound
+        else { return nil }
+
+        var blockStart: Int?
+        var location = 0
+        while location < text.length {
+            let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
+            let line = text.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("```") {
+                if let start = blockStart {
+                    let block = NSRange(location: start, length: NSMaxRange(lineRange) - start)
+                    if NSIntersectionRange(block, range).length > 0 { return block }
+                    blockStart = nil
+                } else {
+                    blockStart = lineRange.location
+                }
+            }
+            location = NSMaxRange(lineRange)
+        }
+        guard let start = blockStart else { return nil }
+        let block = NSRange(location: start, length: text.length - start)
+        return NSIntersectionRange(block, range).length > 0 ? block : nil
+    }
+
     // MARK: block pass
 
     /// Line-oriented block styling: headings, fenced code, quotes,
     /// lists and task checkboxes. The paragraph style is replaced (not
-    /// merged) so glyphs never inherit a previous line's indent.
-    private static func styleBlocks(in storage: NSTextStorage) {
+    /// merged) so glyphs never inherit a previous line's indent. The
+    /// range starts at a line boundary and (for edits inside code) at a
+    /// fence marker, so the fence toggle is correct for a partial pass.
+    private static func styleBlocks(in storage: NSTextStorage, range: NSRange) {
         let text = storage.string as NSString
         var inCodeFence = false
-        var location = 0
-        while location < text.length {
+        var location = range.location
+        while location < NSMaxRange(range) {
             let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
-            let rawLine = text.substring(with: lineRange)
-            let line = rawLine.trimmingCharacters(in: .newlines)
+            let line = text.substring(with: lineRange).trimmingCharacters(in: .newlines)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             if trimmed.hasPrefix("```") {
-                let codeRange = lineRange
-                applyCodeBlockStyle(codeRange, to: storage)
-                inCodeFence.toggle()
-                location = NSMaxRange(lineRange)
-                continue
-            }
-            if inCodeFence {
                 applyCodeBlockStyle(lineRange, to: storage)
-                location = NSMaxRange(lineRange)
-                continue
+                inCodeFence.toggle()
+            } else if inCodeFence {
+                applyCodeBlockStyle(lineRange, to: storage)
+            } else {
+                applyBlockStyle(line: line, range: lineRange, to: storage)
             }
-
-            applyBlockStyle(line: line, range: lineRange, to: storage)
             location = NSMaxRange(lineRange)
         }
     }
@@ -201,25 +292,19 @@ enum MarkdownNoteStyler {
 
     // MARK: inline pass
 
-    private static func styleInline(in storage: NSTextStorage) {
+    private static func styleInline(in storage: NSTextStorage, range: NSRange) {
         let text = storage.string as NSString
-        let full = NSRange(location: 0, length: text.length)
-        applyLinks(text: text, range: full, storage: storage)
-        applyCodeSpans(text: text, range: full, storage: storage)
-        applyEmphasis(text: text, range: full, pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#, storage: storage, trait: .bold)
+        applyLinks(text: text, range: range, storage: storage)
+        applyCodeSpans(text: text, range: range, storage: storage)
+        applyEmphasis(text: text, range: range, regex: boldRegex, storage: storage, trait: .bold)
+        applyEmphasis(text: text, range: range, regex: italicStarRegex, storage: storage, trait: .italic)
         applyEmphasis(
-            text: text, range: full, pattern: #"(?<!\*)\*(?!\*)(?=\S)(.+?)(?<=\S)\*(?!\*)"#, storage: storage,
-            trait: .italic)
-        applyEmphasis(
-            text: text, range: full, pattern: #"(?<!_)_(?!_)(?=\S)(.+?)(?<=\S)_(?!_)"#, storage: storage, trait: .italic
-        )
-        applyStrikethrough(text: text, range: full, storage: storage)
+            text: text, range: range, regex: italicUnderscoreRegex, storage: storage, trait: .italic)
+        applyStrikethrough(text: text, range: range, storage: storage)
     }
 
     private static func applyLinks(text: NSString, range: NSRange, storage: NSTextStorage) {
-        let pattern = #"\[([^\]\n]*)\]\(([^)\n]+)\)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-        for match in regex.matches(in: text as String, range: range) {
+        for match in linkRegex.matches(in: text as String, range: range) {
             guard match.numberOfRanges == 3 else { continue }
             let rawURL = text.substring(with: match.range(at: 2))
             storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: match.range)
@@ -234,9 +319,7 @@ enum MarkdownNoteStyler {
     }
 
     private static func applyCodeSpans(text: NSString, range: NSRange, storage: NSTextStorage) {
-        let pattern = #"(?<!`)`([^`\n]+)`(?!`)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-        for match in regex.matches(in: text as String, range: range) {
+        for match in codeSpanRegex.matches(in: text as String, range: range) {
             storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: match.range)
             storage.addAttributes(
                 [
@@ -248,10 +331,9 @@ enum MarkdownNoteStyler {
     }
 
     private static func applyEmphasis(
-        text: NSString, range: NSRange, pattern: String, storage: NSTextStorage,
+        text: NSString, range: NSRange, regex: NSRegularExpression, storage: NSTextStorage,
         trait: NSFontDescriptor.SymbolicTraits
     ) {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
         for match in regex.matches(in: text as String, range: range) {
             let content = match.range(at: 1)
             guard let current = storage.attribute(.font, at: content.location, effectiveRange: nil) as? NSFont
@@ -266,9 +348,7 @@ enum MarkdownNoteStyler {
     }
 
     private static func applyStrikethrough(text: NSString, range: NSRange, storage: NSTextStorage) {
-        let pattern = #"~~(?=\S)(.+?)(?<=\S)~~"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-        for match in regex.matches(in: text as String, range: range) {
+        for match in strikethroughRegex.matches(in: text as String, range: range) {
             storage.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: match.range)
             storage.addAttributes(
                 [

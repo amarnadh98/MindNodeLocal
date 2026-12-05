@@ -59,6 +59,9 @@ public final class MapStore {
 
     /// The most recent forward command; the coalescing anchor.
     private var lastForward: MapCommand?
+    /// The note editing session of the most recent registration, when the
+    /// anchor is an open coalesced `setNote` session.
+    private var lastNoteSession: NoteEditSessionToken?
     /// The session of the most recent undo registration, when it is an
     /// open coalesced `editText` session.
     private var lastSession: EditSession?
@@ -93,7 +96,7 @@ public final class MapStore {
     /// inverse is computed against the pre-state **before** applying; a
     /// throwing command leaves the model and the undo stacks untouched.
     public func perform(_ command: MapCommand) throws {
-        try perform(command, author: .user)
+        try perform(command, author: .user, noteSession: nil)
     }
 
     /// Applies `command` as one undoable step stamped with `author`
@@ -102,6 +105,16 @@ public final class MapStore {
     /// `modifiedBy = .ai`, surfaced in the document metadata as
     /// `lastModifiedBy: "ai"`.
     public func perform(_ command: MapCommand, author: AuthorKind) throws {
+        try perform(command, author: author, noteSession: nil)
+    }
+
+    /// Applies `command`, coalescing a `setNote` with the previous one
+    /// only when `noteSession` is the same explicit session token
+    /// (F-CNT-1, F-DOC-2). Find & Replace, AI helpers and automation
+    /// pass no token, so they never merge into an open note session.
+    public func perform(
+        _ command: MapCommand, author: AuthorKind, noteSession: NoteEditSessionToken?
+    ) throws {
         if isReadOnly {
             throw ArborError.commandFailure("the document is read-only")
         }
@@ -112,8 +125,12 @@ public final class MapStore {
         model = working
         lastAuthor = author
 
-        if let lastForward, MapCommand.continuesEdit(previousForward: lastForward, nextForward: command) {
-            // Typing continues the session: the registered inverse
+        if let lastForward,
+            MapCommand.continuesEdit(
+                previousForward: lastForward, nextForward: command,
+                previousSession: lastNoteSession, nextSession: noteSession)
+        {
+            // The commit continues the session: the registered inverse
             // already restores the session's first pre-state; point redo
             // at the newest edit instead of registering another step.
             lastSession?.forward = command
@@ -131,6 +148,7 @@ public final class MapStore {
             undoManager.endUndoGrouping()
         }
         lastForward = command
+        lastNoteSession = noteSession
         onChange?(.perform(command))
     }
 
@@ -196,6 +214,7 @@ public final class MapStore {
     private func endSession() {
         lastForward = nil
         lastSession = nil
+        lastNoteSession = nil
     }
 
     /// Applies a replayed (undo/redo) command. Inverses are exact, so a
