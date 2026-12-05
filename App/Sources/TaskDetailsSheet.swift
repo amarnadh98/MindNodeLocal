@@ -3,9 +3,10 @@ import MapCore
 
 /// F-TSK-3's per-task details: an optional due date (YYYY-MM-DD), a
 /// priority 1–3 and a repeat rule (none/daily/weekly/monthly), applied
-/// as ONE `setTaskDetails` command. Overdue chips and the inspector's
-/// richer control come with the inspector slice; this sheet covers the
-/// menu/keyboard path.
+/// as ONE `setTaskDetails` command. The node's due chip and priority
+/// badge are drawn by the shared renderer, and completing a repeating
+/// task advances its due date (ADR-0038); this sheet is the
+/// menu/keyboard path to the stored values.
 @MainActor
 enum TaskDetailsSheet {
     static func present(

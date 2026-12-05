@@ -92,6 +92,90 @@ struct NodeContentTests {
         #expect(document.model.nodes["parent"]?.task != nil)
     }
 
+    /// F-TSK-3: completing a repeating task advances its due date and
+    /// leaves it open, as ONE undo step; a non-repeating task still
+    /// completes. The scene carries the due chip and priority badge the
+    /// shared renderer draws.
+    @Test func completingARepeatingTaskAdvancesDueInOneUndoStep() throws {
+        let (document, controller, canvas) = try Self.makeShownTaskDocument()
+        defer { document.close() }
+        document.undoManager?.groupsByEvent = false
+
+        // Pin the day: a real `Date()` would flip at midnight and make
+        // this test flaky (today/tomorrow would race the wall clock).
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        controller.currentDate = { now }
+        let today = TaskRecurrence.string(from: now)
+        let tomorrow = try #require(
+            TaskRecurrence.advance(due: today, rule: "daily", now: now))
+
+        var model = document.model
+        model.nodes["parent"]?.task = NodeTask(due: today, priority: 1, repeat: "daily")
+        document.store.replaceModel(model)
+        document.undoManager?.removeAllActions()
+        controller.updateScene(preserveCamera: true)
+        canvas.setSelection(["parent"])
+
+        // The chip and badge are in the scene the canvas draws.
+        let decorated = try #require(canvas.scene?.nodes["parent"]?.decorations)
+        #expect(decorated.due?.text == "Today")
+        #expect(decorated.due?.isOverdue == false)
+        #expect(decorated.priority == 1)
+
+        controller.completeTaskAction(nil)
+        #expect(document.model.nodes["parent"]?.task?.done == false, "a repeating task stays open")
+        #expect(document.model.nodes["parent"]?.task?.due == tomorrow)
+        #expect(document.model.nodes["parent"]?.task?.priority == 1, "details survive the advance")
+
+        // ONE undo restores the exact pre-completion task.
+        document.undoManager?.undo()
+        #expect(document.model.nodes["parent"]?.task?.due == today)
+        #expect(document.model.nodes["parent"]?.task?.done == false)
+
+        // A non-repeating task still finishes normally.
+        var plain = document.model
+        plain.nodes["a"]?.task = NodeTask(due: today)
+        document.store.replaceModel(plain)
+        document.undoManager?.removeAllActions()
+        canvas.setSelection(["a"])
+        controller.completeTaskAction(nil)
+        #expect(document.model.nodes["a"]?.task?.done == true)
+        #expect(document.model.nodes["a"]?.task?.due == today)
+        document.undoManager?.undo()
+        #expect(document.model.nodes["a"]?.task?.done == false)
+        #expect(document.model.nodes["a"]?.task?.due == today)
+    }
+
+    /// F-TSK-3: a map left open across midnight must not keep yesterday's
+    /// chip. The controller listens for the day-change notification and
+    /// rebuilds the whole scene against its injected clock, so "Today"
+    /// becomes the overdue "Yesterday" without any model change.
+    @Test func dayChangeRebuildsDueChipsAgainstTheInjectedClock() throws {
+        let (document, controller, canvas) = try Self.makeShownTaskDocument()
+        defer { document.close() }
+
+        let firstDay = Date(timeIntervalSince1970: 1_800_000_000)
+        controller.currentDate = { firstDay }
+        let due = TaskRecurrence.string(from: firstDay)
+        var model = document.model
+        model.nodes["parent"]?.task = NodeTask(due: due)
+        document.store.replaceModel(model)
+        controller.updateScene(preserveCamera: true)
+
+        let before = try #require(canvas.scene?.nodes["parent"]?.decorations?.due)
+        #expect(before.text == "Today")
+        #expect(before.isOverdue == false)
+
+        let secondDay = try #require(
+            Calendar.taskDefault.date(byAdding: .day, value: 1, to: firstDay))
+        controller.currentDate = { secondDay }
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+
+        let after = try #require(canvas.scene?.nodes["parent"]?.decorations?.due)
+        #expect(after.text == "Yesterday")
+        #expect(after.isOverdue, "the chip turns red the day after the due date")
+    }
+
     @Test func ringClickCompletesAllLeafTasksInOneStep() throws {
         let (document, controller, canvas) = try Self.makeShownTaskDocument()
         defer { document.close() }
