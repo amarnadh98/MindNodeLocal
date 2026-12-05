@@ -311,6 +311,36 @@ public enum OutlineCommands {
         return (parent, targetLeft ? slot : slot + 1)
     }
 
+    // MARK: filter allowance (F-OUT-5)
+
+    /// The node ids `command` creates, or moves to a new home, including
+    /// every node of an inserted subtree — the open-tasks filter's
+    /// "recently inserted" allowance (ADR-0047). Empty for a command
+    /// that only edits or reorders within one parent.
+    public static func insertedNodeIDs(in command: MapCommand) -> [String] {
+        switch command {
+        case .addChild(_, _, let node), .addSibling(_, _, let node), .insertParent(_, let node),
+            .addRoot(_, let node):
+            return [node.id]
+        case .insertSubtrees(let mapping, let anchors):
+            var ids: [String] = []
+            var seen: Set<String> = []
+            var stack = anchors.map(\.id)
+            while let id = stack.popLast() {
+                guard seen.insert(id).inserted else { continue }
+                ids.append(id)
+                stack.append(contentsOf: mapping[id]?.children ?? [])
+            }
+            return ids
+        case .moveNode(let id, _, _):
+            return [id]
+        case .group(_, let commands):
+            return commands.flatMap(insertedNodeIDs)
+        default:
+            return []
+        }
+    }
+
     // MARK: grouping
 
     /// One grouped command (or the bare command when there is only

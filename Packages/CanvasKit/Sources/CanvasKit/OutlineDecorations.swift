@@ -15,9 +15,14 @@ import MapRender
 public enum OutlineDecorations {
     /// Decoration values for `ids`, keyed by node id. Nodes with no
     /// decoration are absent from the result.
+    ///
+    /// The tag pills are ALWAYS resolved here, even when the outline
+    /// hides them: whether a tag shows as a pill under the title or as
+    /// the trailing tag glyph is the VIEW's choice (F-OUT-2's indicator
+    /// row), so hiding the pills must not strip the tag data the glyph
+    /// needs — that would make the indicator dead code.
     public static func decorations(
-        in model: MapModel, ids: [String], measurer: TextMeasurer, now: Date,
-        showsTagPills: Bool
+        in model: MapModel, ids: [String], measurer: TextMeasurer, now: Date
     ) -> [String: NodeDecorations] {
         var tagByID: [String: Tag] = [:]
         for tag in model.tags ?? [] {
@@ -33,7 +38,7 @@ public enum OutlineDecorations {
                 ratio: progress.isEmpty ? nil : progress[id],
                 tagByID: tagByID,
                 hasTagDefinitions: !tagByID.isEmpty,
-                showsTagPills: showsTagPills,
+                showsTagPills: true,
                 measurer: measurer,
                 now: now)
             if let value {

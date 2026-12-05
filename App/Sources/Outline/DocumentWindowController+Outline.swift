@@ -137,4 +137,11 @@ extension DocumentWindowController: NSSplitViewDelegate {
         let width = splitView.bounds.width
         return min(max(proposedPosition, 220), width * 0.45)
     }
+
+    /// Dragging the divider re-wraps the outline's rows (F-OUT-5): the
+    /// column follows the pane, so the memoized heights must be
+    /// re-measured — throttled to one pass per runloop turn.
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        outlineController.scheduleRowHeightRecalculation()
+    }
 }

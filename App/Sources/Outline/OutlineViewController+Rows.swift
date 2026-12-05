@@ -24,9 +24,17 @@ extension OutlineViewController {
         let optionsChanged = newOptions != options
         options = newOptions
         refreshSceneSides()
-        let scope = options.showsOpenTasksOnly ? OutlineModel.openTaskScope(in: model) : nil
-        openTaskScope = scope
-        let rows = OutlineModel.rows(in: model, scope: scope, sideOf: sideOf)
+        let isInsertReload = allowanceAwaitingInsertReload
+        allowanceAwaitingInsertReload = false
+        openTaskScope = projectedScope(in: model)
+        if !isInsertReload {
+            // The allowance survives the reload its own insert caused
+            // and this one (so a command that reloads twice still shows
+            // the node); an unrelated reload expires it (ADR-0047).
+            filterAllowance.removeAll()
+        }
+        let rows = OutlineModel.rows(
+            in: model, scope: openTaskScope, sideOf: sideOf)
         displayedRows = rows
         var depths: [String: Int] = [:]
         for row in rows {
@@ -35,9 +43,12 @@ extension OutlineViewController {
         rowDepths = depths
 
         let ids = rows.map(\.id)
+        // Tag values are passed ALWAYS; the row view decides whether a
+        // tag draws as a pill under the title or as the trailing glyph
+        // (F-OUT-2's indicators), so hiding the pills never strips the
+        // data the glyph needs.
         decorationsByID = OutlineDecorations.decorations(
-            in: model, ids: ids, measurer: OutlineRowMetrics.measurer, now: now,
-            showsTagPills: options.showsTags)
+            in: model, ids: ids, measurer: OutlineRowMetrics.measurer, now: now)
         let idSet = Set(ids)
         heightCache = heightCache.filter { idSet.contains($0.key) }
 
@@ -154,12 +165,22 @@ extension OutlineViewController {
     /// Re-reads the persisted options and rebuilds (the View ▸ Outline
     /// Options menu calls this on every open document window).
     func reloadOptions() {
+        // Toggling the filter ends the "recently inserted" allowance: it
+        // exists only so a fresh drop is not swallowed by the current
+        // filter (ADR-0047).
+        if OutlinePreferences.options.showsOpenTasksOnly != options.showsOpenTasksOnly {
+            filterAllowance.removeAll()
+            allowanceAwaitingInsertReload = false
+        }
         reloadPreservingSelection()
     }
 
     /// The row's pre-resolved view data: the shared decoration value,
-    /// the note preview and a thumbnail lookup. Cheap: the decorations
-    /// are cached per reload and the thumbnail store is a dictionary hit.
+    /// the note preview and a thumbnail lookup. Rebuilt per call, which
+    /// is cheap: the decorations are cached per reload, the note
+    /// preview is a pure string function and the thumbnail store is a
+    /// dictionary hit — so `viewFor` and the height delegate never
+    /// rebuild decorations.
     func content(for id: String) -> OutlineRowContent? {
         guard let model, let node = model.nodes[id] else { return nil }
         let decorations = decorationsByID[id]
@@ -177,35 +198,70 @@ extension OutlineViewController {
             options: options)
     }
 
-    /// The memoized row height (F-OUT-5/F-OUT-6). Only a row whose
-    /// height-relevant content changed is re-measured.
+    /// The memoized row height (F-OUT-5/F-OUT-6). The signature — not a
+    /// single "current width" — covers every height input, so an
+    /// unchanged row hits the cache across reloads no matter how many
+    /// depths the visible rows span.
     func height(ofRow id: String) -> CGFloat {
         guard let model, let node = model.nodes[id] else { return Self.rowHeight }
-        let depth = rowDepths[id] ?? 0
-        let width = rowContentWidth(depth: depth)
-        if width != heightCacheWidth {
-            heightCache.removeAll(keepingCapacity: true)
-            heightCacheWidth = width
+        guard let width = rowContentWidth(depth: rowDepths[id] ?? 0) else {
+            // First show: the view has no real width yet, so measuring
+            // would bake a guess into the memo. Answer the minimum and
+            // re-measure every row once the width arrives (+Layout).
+            return Self.rowHeight
         }
+        let decorations = decorationsByID[id]
         let signature = HeightSignature(
-            title: node.title, note: node.note, image: node.image?.asset, tags: node.tags ?? [],
-            task: node.task, options: options, width: width, depth: depth)
+            title: node.title,
+            note: node.note,
+            hasImage: decorations?.image != nil,
+            taskMark: decorations?.task,
+            due: decorations?.due,
+            tags: decorations?.tags ?? [],
+            options: options,
+            width: width)
         if let entry = heightCache[id], entry.signature == signature {
             return entry.height
         }
         let height = OutlineRowMetrics.height(
-            node: node, decorations: decorationsByID[id], options: options, width: width)
+            node: node, decorations: decorations, options: options, width: width)
         heightCache[id] = HeightEntry(signature: signature, height: height)
         return height
     }
 
-    /// The content width available to a row at `depth`. The estimate is
+    /// The content width available to a row at `depth`, nil while the
+    /// outline has no real width yet (first show). The estimate is
     /// deliberately a few points narrower than the real cell so the
     /// measured height can never be shorter than what the cell draws.
-    func rowContentWidth(depth: Int) -> CGFloat {
-        let total = outlineView.bounds.width > 0 ? outlineView.bounds.width : 340
+    func rowContentWidth(depth: Int) -> CGFloat? {
+        guard let total = measuredContentWidth else { return nil }
         let indent = CGFloat(depth + 1) * Self.indentPerLevel + 16
         return max(140, total - indent - 10)
+    }
+
+    /// The open-tasks scope this reload projects, with the filter
+    /// allowance (freshly inserted nodes) folded in — F-OUT-5 hides
+    /// everything that is not an open task or its ancestor, but a node
+    /// the user just dropped or created must stay visible until the
+    /// filter is toggled or an unrelated reload happens (ADR-0047).
+    private func projectedScope(in model: MapModel) -> Set<String>? {
+        guard options.showsOpenTasksOnly else { return nil }
+        var scope = OutlineModel.openTaskScope(in: model)
+        for id in filterAllowance where model.nodes[id] != nil {
+            scope.insert(id)
+        }
+        return scope
+    }
+
+    /// Arms the filter allowance for the nodes `command` inserts. Called
+    /// BEFORE the command performs, because the store's change
+    /// notification reloads this outline synchronously.
+    func allowInsertedNodes(from command: MapCommand) {
+        guard options.showsOpenTasksOnly else { return }
+        let inserted = OutlineCommands.insertedNodeIDs(in: command)
+        guard !inserted.isEmpty else { return }
+        filterAllowance.formUnion(inserted)
+        allowanceAwaitingInsertReload = true
     }
 
     /// The checkbox's action: one `setTaskDone` undo step (F-TSK-1).

@@ -48,6 +48,38 @@ this view even though the canvas has drawn it since M3.
    prefix, case- and diacritic-insensitively. The controller keeps the
    typed prefix for 0.8 s between keystrokes; editing sessions keep
    the keyboard as before.
+7. **Heights follow the width, and the width is part of the key.** A
+   row's height is a function of the width it is drawn at, so the memo
+   is keyed by the *content signature* — title, note, image block,
+   task mark, due-chip width, tags, options and the row's own content
+   width (which already encodes its depth) — rather than compared
+   against one "current width" value. Two rows at different depths can
+   therefore both hit the cache on the same reload. `columnDidResize`
+   and frame-change notifications (a split drag included) clear the
+   memo and re-ask the outline for every row's height, coalesced to one
+   pass per runloop turn. On first show the view has no width yet, so
+   `height(ofRow:)` answers the minimum row height and caches nothing;
+   `viewDidLayout` measures every row once the real width arrives.
+   Measuring against a fallback width would clip a wrapped title in a
+   narrow pane, which is exactly the failure this avoids.
+8. **The filter has a "recently inserted" allowance.** The open-tasks
+   filter is a projection, so a node the user just dropped or created
+   can be a non-task (or a not-yet-titled row from ⏎) and would vanish
+   in the same breath as the drop. `OutlineCommands.insertedNodeIDs`
+   reports what a command creates (or where it moves a node);
+   `perform` records that set *before* the command, so the reload the
+   store triggers synchronously includes it in the scope. The
+   allowance survives the insert's own reload and the next one, then
+   expires — and toggling the filter clears it immediately. Choosing
+   visibility over a beep keeps a drop lossless (the node is in the
+   document either way; refusing it would be the only thing that made
+   the gesture feel rejected).
+9. **The view chooses pills or the glyph, never the data.** Tag values
+   are always resolved into the decoration, even when Show Tags is
+   off; the row then draws the trailing tag indicator instead of the
+   pill row. Hiding a display option must not delete the data another
+   presentation reads. Likewise a decoded thumbnail reloads the
+   outline's image rows, not just the canvas.
 
 ## Consequences
 
@@ -60,3 +92,10 @@ this view even though the canvas has drawn it since M3.
 - The height cache is bounded by the displayed rows (pruned on every
   reload), so a 5k-node map stores at most 5k signatures, not a
   growing history.
+- A width change re-measures every displayed row once; AppKit only
+  creates cells for the visible rows, so a 5k-node map pays one
+  measurement pass, not 5k cell builds.
+- The filter allowance is a small set of ids, pruned against the model
+  on every reload; a node inserted while the filter is on stays
+  visible after the filter is toggled off and back on (it is then in
+  the normal projection — or not, as the filter says).
