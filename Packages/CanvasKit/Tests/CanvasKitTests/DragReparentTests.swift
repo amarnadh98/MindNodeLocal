@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import MapCore
+import MapLayout
 import Testing
 
 @testable import CanvasKit

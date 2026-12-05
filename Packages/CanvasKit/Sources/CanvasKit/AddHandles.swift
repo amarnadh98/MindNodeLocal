@@ -42,14 +42,18 @@ public struct AddHandle: Equatable, Sendable {
 }
 
 /// Where a node offers "+" buttons — pure, from the scene and the
-/// model. A child node grows its branches away from its parent, so a
-/// child gets one handle on its outer edge. A root's sides come from
-/// its *declared* structure (nil or `mindmap.balanced` = balanced): a
-/// balanced root always offers both sides, no matter where its current
-/// children happen to sit — a left child stays legal even when every
-/// existing child is pinned right. Only an explicitly one-sided
-/// structure (`mindmap.right`/`mindmap.left`/`logic.right`) or a
-/// vertical org chart restricts the sides.
+/// model. The button sits where the node's children actually grow: a
+/// node with branches puts it on the side those branches leave towards
+/// (a timeline's above-spine milestone grows upward even though its own
+/// incoming spine branch runs horizontally); a childless child falls
+/// back to its incoming edge, and, for a timeline milestone, to the
+/// spine it hangs off. A root's sides come from its *declared* structure
+/// (nil or `mindmap.balanced` = balanced): a balanced root always offers
+/// both sides, no matter where its current children happen to sit — a
+/// left child stays legal even when every existing child is pinned
+/// right. One-sided and vertical structures restrict the sides; radial
+/// offers a single "+" because its children are spread by wedge, not by
+/// side.
 public enum AddHandleResolver {
     public static func handles(
         for id: String, in scene: CanvasScene, rootStructure: LayoutStructure? = nil
@@ -60,7 +64,13 @@ public enum AddHandleResolver {
         if let incoming = scene.branches.first(where: { $0.childID == id }),
             let parentFrame = scene.nodes[incoming.parentID]?.frame
         {
-            sides = [side(of: frame, relativeTo: parentFrame, axis: incoming.axis)]
+            if let outgoing = scene.branches.first(where: { $0.parentID == id }) {
+                sides = [Self.side(of: outgoing.direction)]
+            } else if rootStructure == .timeline {
+                sides = [frame.midY <= parentFrame.midY ? .above : .below]
+            } else {
+                sides = [side(of: frame, relativeTo: parentFrame, axis: incoming.axis)]
+            }
         } else {
             sides = rootSides(structure: rootStructure ?? .mindmapBalanced)
         }
@@ -71,6 +81,16 @@ public enum AddHandleResolver {
         switch axis {
         case .horizontal: return child.midX >= parent.midX ? .right : .left
         case .vertical: return child.midY >= parent.midY ? .below : .above
+        }
+    }
+
+    /// The edge a child branch leaves towards.
+    public static func side(of direction: BranchDirection) -> AddHandleSide {
+        switch direction {
+        case .left: return .left
+        case .right: return .right
+        case .up: return .above
+        case .down: return .below
         }
     }
 
@@ -88,6 +108,12 @@ public enum AddHandleResolver {
             return [.below]
         case .orgUp:
             return [.above]
+        case .radial:
+            return [.right]
+        case .treeList:
+            return [.below]
+        case .timeline, .fishbone:
+            return [.right]
         }
     }
 

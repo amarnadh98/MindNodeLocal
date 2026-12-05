@@ -115,6 +115,20 @@ public enum IncrementalLayout {
         // compact, uniform gap rhythm. The state's spacing tag keeps a
         // cached mind-map state from being reused (and vice versa).
         let spacing = structure == .logicChartRight ? LogicLayout.compacted(spacing) : spacing
+        // F-LAY-5…8 are dedicated placers rather than one per-level
+        // contour stack, so they cannot reuse the tidy-tree entries. A
+        // pass materializes the source tree and runs the full placer:
+        // the incremental result stays bit-identical to the full layout
+        // (the contract every structure shares), at the cost of one
+        // full pass per edit for these four structures only.
+        if isDedicatedPlacer(structure) {
+            var visited: Set<String> = []
+            guard let tree = materializeTree(rootID, source: source, visited: &visited)
+            else { return ([:], state) }
+            var newState = LayoutState()
+            newState.spacing = spacing
+            return (TreeLayout.layout(root: tree, structure: structure, spacing: spacing), newState)
+        }
         // A spacing change invalidates every entry: start from a clean
         // state so the pass recomputes everything.
         let fullPass = dirty == nil || state.spacing != spacing
@@ -143,6 +157,10 @@ public enum IncrementalLayout {
             frames = OrgLayout.assemble(placed, mirror: structure == .orgUp)
         case .mindmapBalanced:
             frames = engine.placeBalanced()
+        case .radial, .treeList, .timeline, .fishbone:
+            // The dedicated placers returned above; the switch keeps the
+            // enum exhaustive.
+            preconditionFailure("dedicated placer reached the tidy-tree engine")
         }
 
         var entries = baseState.entries
@@ -181,6 +199,36 @@ public enum IncrementalLayout {
         newState.parents = parents
         newState.spacing = spacing
         return (frames, newState)
+    }
+
+    /// Whether `structure` is one of the dedicated placers (F-LAY-5…8)
+    /// instead of a one-sided/balanced tidy-tree transform.
+    private static func isDedicatedPlacer(_ structure: LayoutStructure) -> Bool {
+        switch structure {
+        case .radial, .treeList, .timeline, .fishbone: return true
+        default: return false
+        }
+    }
+
+    /// Resolves the on-demand source into a materialized tree for a
+    /// dedicated placer. A missing node is skipped exactly as the full
+    /// build prunes a dangling child; `visited` defuses a source that
+    /// accidentally points a node back into its own ancestry.
+    private static func materializeTree(
+        _ id: String,
+        source: (String) -> LayoutSourceNode?,
+        visited: inout Set<String>
+    ) -> LayoutNode? {
+        guard !visited.contains(id), let raw = source(id) else { return nil }
+        visited.insert(id)
+        var children: [LayoutNode] = []
+        children.reserveCapacity(raw.childIDs.count)
+        for childID in raw.childIDs {
+            if let child = materializeTree(childID, source: source, visited: &visited) {
+                children.append(child)
+            }
+        }
+        return LayoutNode(id: raw.id, size: raw.size, side: raw.side, children: children)
     }
 }
 
