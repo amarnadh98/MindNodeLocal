@@ -72,6 +72,33 @@ struct MapStoreTests {
         #expect(store.model.nodes["a"]?.title.text == "second")
     }
 
+    @Test func consecutiveSetNotesOnTheSameNodeCoalesceIntoOneUndoStep() throws {
+        let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
+        try store.perform(.setNote(id: "a", note: "first"))
+        try store.perform(.setNote(id: "a", note: "second"))
+
+        // One undo step restores the note the session started with.
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == nil)
+        store.undoManager.redo()
+        #expect(store.model.nodes["a"]?.note == "second")
+    }
+
+    @Test func closingTheNoteSessionOpensANewUndoStep() throws {
+        let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
+        try store.perform(.setNote(id: "a", note: "first"))
+        store.closeEditSession()
+        try store.perform(.setNote(id: "a", note: "second"))
+
+        // The second session is its own step: undo returns the first
+        // session's text, not the pre-note state.
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == "first")
+        store.undoManager.undo()
+        #expect(store.model.nodes["a"]?.note == nil)
+        #expect(!store.undoManager.canUndo)
+    }
+
     @Test func editTextsOnDifferentNodesDoNotCoalesce() throws {
         let store = MapStore(model: Self.seededModel(), undoManager: Self.freshManager())
         try store.perform(.editText(id: "a", title: NodeTitle(text: "renamed a")))

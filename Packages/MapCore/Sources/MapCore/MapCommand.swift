@@ -298,8 +298,19 @@ public indirect enum MapCommand: Sendable, Equatable {
 
     /// True when `nextForward` continues the edit session `previousForward`
     /// started, so the undo manager should coalesce instead of pushing a
-    /// new entry (F-DOC-2: typing coalesces into one undo per edit session).
+    /// new entry (F-DOC-2: typing coalesces into one undo per edit
+    /// session; F-CNT-1: a note session's idle commits do the same until
+    /// the host closes it).
     public static func continuesEdit(previousForward: MapCommand, nextForward: MapCommand) -> Bool {
+        // A note editing session commits on idle and on focus loss while
+        // staying one undo step (F-CNT-1, F-DOC-2): the host closes the
+        // session at its end, so consecutive `setNote`s on the same node
+        // coalesce exactly while that session is open.
+        if case .setNote(let idPrevious, _) = previousForward,
+            case .setNote(let idNext, _) = nextForward
+        {
+            return idPrevious == idNext
+        }
         guard case .editText(let idPrevious, _) = previousForward,
             case .editText(let idNext, _) = nextForward
         else { return false }

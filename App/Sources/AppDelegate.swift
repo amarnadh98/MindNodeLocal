@@ -388,6 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     item(
                         "Toggle Inspector", #selector(DocumentWindowController.toggleInspectorAction(_:)),
                         "i", modifiers: [.command, .option]),
+                    // F-CNT-1: the persistent Notes sidebar, a trailing
+                    // split item like the inspector (⌥⌘N, no collision;
+                    // visibility persisted).
+                    notesSidebarMenuItem(),
                     // F-FOC (SPEC §6.1 View + Find): Focus dims and
                     // fits the selected branch; Zen clears the stage;
                     // Quick Open / the command palette fuzzy-jump. Quick
@@ -450,6 +454,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // Menu-building helpers, split out to keep the class body small.
 extension AppDelegate {
+    /// F-CNT-1: View ▸ Notes Sidebar (⌥⌘N) — the persistent trailing
+    /// note editor, visibility persisted like the inspector's.
+    private func notesSidebarMenuItem() -> NSMenuItem {
+        item(
+            "Notes Sidebar", #selector(DocumentWindowController.toggleNotesSidebarAction(_:)),
+            "n", modifiers: [.command, .option])
+    }
+
     /// M2 (F-STY-1/3/8, SPEC §6.1): the Format ▸ Style section — every
     /// node shape (the item's tag is its `NodeShape.allCases` index),
     /// Reset to Theme and Recolor Branches. All three validate by
