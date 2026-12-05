@@ -358,6 +358,13 @@ final class MapDocument: NSDocument {
     override func makeWindowControllers() {
         let controller = DocumentWindowController(document: self)
         addWindowController(controller)
+        // F-REL-5: a cross-map link is resolved through the library
+        // index, opened, then its node selected — assigned once here so
+        // no window ever carries the dead seam.
+        controller.onOpenExternalDocument = { [weak controller] docID, nodeID in
+            ExternalLinkRouter.shared.open(
+                docID: docID, nodeID: nodeID, from: controller?.window)
+        }
         store.onChange = { [weak self] origin in
             self?.storeDidChange(origin)
         }

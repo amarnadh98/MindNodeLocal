@@ -236,10 +236,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private static let incrementalDirtyLimit = 2_000
 
     /// M3: the open note popover session (one `setNote` on close);
-    /// and the cross-document `x-arbor://` link seam (F-REL-5,
-    /// deferred — stored here because extensions can't hold state).
+    /// and the cross-document `x-arbor://` link seam (F-REL-5 —
+    /// assigned at window creation to `ExternalLinkRouter`, stored here
+    /// because extensions can't hold state).
     var notePopoverHolder: NotePopoverHolder?
     var onOpenExternalDocument: ((String, String?) -> Void)?
+    /// F-REL-5: the "Linked From" popover, reused across invocations.
+    var backlinksPanel: BacklinksPanelController?
 
     /// The document is only wired up after `addWindowController` returns,
     /// and the window reaches its real content size once shown — so the

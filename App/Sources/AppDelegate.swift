@@ -578,6 +578,14 @@ extension AppDelegate {
                 "Open Link",
                 #selector(DocumentWindowController.openLinkAction(_:)),
                 "K", modifiers: [.command, .option]),
+            // F-REL-5: the selected node's backlinks from the library
+            // index (the SPEC asks for an inspector section; ADR-0039
+            // places it in a popover so it also works with the
+            // inspector hidden).
+            item(
+                "Linked From…",
+                #selector(DocumentWindowController.showLinkedFromAction(_:)),
+                ""),
             .separator(),
             item(
                 "Task on/off",

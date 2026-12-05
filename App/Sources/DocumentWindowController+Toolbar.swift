@@ -394,7 +394,7 @@ extension DocumentWindowController {
         // (and no editing session — the keys belong to the overlay).
         case #selector(noteAction(_:)), #selector(linkAction(_:)),
             #selector(tagsAction(_:)), #selector(tagHighlightAction(_:)),
-            #selector(toggleTaskAction(_:)):
+            #selector(toggleTaskAction(_:)), #selector(showLinkedFromAction(_:)):
             return !canvas.isEditing && !canvas.selection.isEmpty
         case #selector(openLinkAction(_:)):
             return !canvas.isEditing

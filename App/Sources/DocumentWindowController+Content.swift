@@ -1,7 +1,6 @@
 import AppKit
 import CanvasKit
 import MapCore
-import os
 
 /// M3 content actions (SPEC §5.4/§5.6/§5.7): notes, links, tasks, tags
 /// — the menu/keyboard surface of F-CNT-1/4, F-TSK-1/2/3/5 and
@@ -150,17 +149,24 @@ extension DocumentWindowController {
 
     private func openArborLink(docID: String?, nodeID: String?) {
         guard let store = contentStore else { return }
-        // F-REL-5: a link without a doc, or with THIS document's id,
-        // is a same-document jump (select + center).
-        if docID == nil || docID == store.model.docID {
-            guard let nodeID, store.model.nodes[nodeID] != nil else { return }
-            canvas.setSelection([nodeID])
+        let model = store.model
+        // F-REL-5: a link without a doc, or with THIS document's id, is
+        // a same-document jump (select + center). Link ids are lowercased
+        // (MapLibrary.ArborLink), so the comparison and the node lookup
+        // must both be case-insensitive.
+        let isSameDocument =
+            docID.map { $0.caseInsensitiveCompare(model.docID) == .orderedSame } ?? true
+        if isSameDocument {
+            guard let nodeID, let resolved = model.nodeID(matching: nodeID) else { return }
+            canvas.setSelection([resolved])
             canvas.scrollSelectionIntoView()
             return
         }
         guard let docID else { return }
+        // F-REL-5: another document — the router (assigned by
+        // `MapDocument.makeWindowControllers`) resolves the docID
+        // through the library index, opens the map and selects the node.
         onOpenExternalDocument?(docID, nodeID)
-        contentLog.info("x-arbor link to another document \(docID, privacy: .public) is deferred (F-REL-5 seam)")
     }
 
     // MARK: tags (F-TAG-1/2)
@@ -254,6 +260,3 @@ extension DocumentWindowController {
         perform(command) { [canvas] _ in canvas.selection }
     }
 }
-
-private let contentLog = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "arbor", category: "content")
