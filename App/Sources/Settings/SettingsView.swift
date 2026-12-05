@@ -387,13 +387,9 @@ struct SettingsView: View {
     }
 
     /// The status bar preference mirrors View ▸ Show Status Bar: every
-    /// open document window follows the new value immediately.
+    /// open document window follows the new value immediately (the one
+    /// shared path, so menu, checkmark and strip agree).
     private func applyStatusBarPreference(_ value: Bool) {
-        for window in NSApp.windows {
-            if let controller = window.windowController as? DocumentWindowController {
-                controller.setStatusBarVisible(value)
-                controller.documentToolbar?.validateVisibleItems()
-            }
-        }
+        DocumentWindowController.applyStatusBarPreference(value)
     }
 }

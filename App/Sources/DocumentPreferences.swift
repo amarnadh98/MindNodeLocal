@@ -142,7 +142,7 @@ enum DocumentPreferences {
     private enum Keys {
         static let inspectorVisible = "arbor.inspectorVisible"
         static let notesSidebarVisible = "arbor.notesSidebarVisible"
-        static let statusBarVisible = "ShowsStatusBar"
+        static let statusBarVisible = AppSettings.showsStatusBarKey
         static let recentColors = "arbor.recentColors"
         static let spacingPreset = "arbor.spacingPreset"
         static let siblingGap = "arbor.siblingGap"

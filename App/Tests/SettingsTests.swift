@@ -60,6 +60,24 @@ struct SettingsTests {
         #expect(!AppSettings.bool("present", defaults: defaults, fallback: true))
     }
 
+    @Test func legacyStatusBarKeyMigratesOnce() {
+        let defaults = UserDefaults(suiteName: "settings-tests-\(UUID().uuidString)")!
+        // The 1.0 spelling is carried to the arbor.-prefixed key…
+        defaults.set(false, forKey: AppSettings.legacyShowsStatusBarKey)
+        AppSettings.migrateLegacyKeys(defaults: defaults)
+        #expect(
+            (defaults.object(forKey: AppSettings.showsStatusBarKey) as? Bool) == false,
+            "the stored preference survives the rename")
+        #expect(defaults.object(forKey: AppSettings.legacyShowsStatusBarKey) == nil)
+
+        // …and a value already under the new key always wins.
+        defaults.set(true, forKey: AppSettings.showsStatusBarKey)
+        defaults.set(false, forKey: AppSettings.legacyShowsStatusBarKey)
+        AppSettings.migrateLegacyKeys(defaults: defaults)
+        #expect((defaults.object(forKey: AppSettings.showsStatusBarKey) as? Bool) == true)
+        #expect(defaults.object(forKey: AppSettings.legacyShowsStatusBarKey) == nil)
+    }
+
     @Test func smartTypingAndSpellCheckDefaultsAreOn() {
         let defaults = UserDefaults(suiteName: "settings-tests-\(UUID().uuidString)")!
         #expect(AppSettings.bool(AppSettings.smartTypingKey, defaults: defaults, fallback: true))

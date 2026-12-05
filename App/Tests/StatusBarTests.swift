@@ -102,6 +102,7 @@ struct StatusBarTests {
         defer { document.close() }
         let bar = try #require(controller.statusBar)
         #expect(DocumentWindowController.statusBarDefaultsKey == AppSettings.showsStatusBarKey)
+        #expect(AppSettings.showsStatusBarKey == "arbor.showsStatusBar")
         #expect(!bar.isHidden)
 
         // View ▸ Show Status Bar flips the preference and the checkmark.
@@ -156,5 +157,106 @@ struct StatusBarTests {
         #expect(minimap.frame.minY < hiddenY, "the minimap keeps clear of the strip")
         controller.setStatusBarVisible(false)
         #expect(minimap.frame.minY == hiddenY, "and reclaims the space when hidden")
+    }
+
+    @Test func viewMenuStatusBarToggleAppliesToEveryDocumentWindow() throws {
+        DocumentPreferences.statusBarVisible = true
+        defer {
+            UserDefaults.standard.removeObject(forKey: AppSettings.showsStatusBarKey)
+        }
+        let (firstDocument, first) = try Self.makeShownDocument()
+        defer { firstDocument.close() }
+        let (secondDocument, second) = try Self.makeShownDocument()
+        defer { secondDocument.close() }
+        let firstBar = try #require(first.statusBar)
+        let secondBar = try #require(second.statusBar)
+        #expect(!firstBar.isHidden)
+        #expect(!secondBar.isHidden)
+
+        // The key window's View ▸ Show Status Bar hides BOTH windows,
+        // the same path Settings takes.
+        first.toggleStatusBarAction(nil)
+        #expect(firstBar.isHidden)
+        #expect(secondBar.isHidden, "menus/checkmarks and every window agree")
+        #expect(!DocumentPreferences.statusBarVisible)
+
+        // Settings' path shows them both again.
+        DocumentPreferences.statusBarVisible = true
+        DocumentWindowController.applyStatusBarPreference(true)
+        #expect(!firstBar.isHidden)
+        #expect(!secondBar.isHidden)
+    }
+
+    @Test func findBarDocksAboveTheStatusBarAndStaysClickableAcrossViewSwitches() throws {
+        DocumentPreferences.statusBarVisible = true
+        defer {
+            UserDefaults.standard.removeObject(forKey: AppSettings.showsStatusBarKey)
+        }
+        let (document, controller) = try Self.makeShownDocument()
+        defer { document.close() }
+        let canvas = controller.canvas
+        let bar = try #require(controller.statusBar)
+
+        // ⌘F opens the find bar on the canvas, directly above the strip.
+        controller.findAction(nil)
+        let findBar = try #require(controller.focusFind.findBarForTesting)
+        #expect(findBar.superview === canvas)
+        controller.window?.layoutIfNeeded()
+        canvas.layoutSubtreeIfNeeded()
+        var findFrame = try #require(controller.focusFind.findBarFrame)
+        #expect(findFrame.maxY <= bar.frame.minY + 0.5, "no overlap with the strip")
+        #expect(!findFrame.isEmpty)
+        #expect(!findFrame.intersects(bar.frame))
+        #expect(canvas.bounds.contains(findFrame), "the field is fully inside the window")
+
+        // ⌘2 moves the strip to the outline; ⌘1 brings it back. The
+        // find bar is never covered by the strip or moved under it.
+        controller.showOutlineViewAction(nil)
+        #expect(bar.superview === controller.outlineController.view)
+        controller.showMapViewAction(nil)
+        #expect(bar.superview === canvas)
+        controller.window?.layoutIfNeeded()
+        canvas.layoutSubtreeIfNeeded()
+        findFrame = try #require(controller.focusFind.findBarFrame)
+        #expect(findFrame.maxY <= bar.frame.minY + 0.5)
+        #expect(!findFrame.intersects(bar.frame))
+        #expect(canvas.bounds.contains(findFrame))
+
+        // Hiding the strip reclaims the bottom edge for the find bar.
+        controller.setStatusBarVisible(false)
+        controller.window?.layoutIfNeeded()
+        let reclaimed = try #require(controller.focusFind.findBarFrame)
+        #expect(reclaimed.maxY > findFrame.maxY)
+    }
+
+    @Test func filterBarDocksAboveTheStatusBarAndFollowsItsToggle() throws {
+        DocumentPreferences.statusBarVisible = true
+        defer {
+            UserDefaults.standard.removeObject(forKey: AppSettings.showsStatusBarKey)
+        }
+        let (document, controller) = try Self.makeShownDocument()
+        defer { document.close() }
+        let canvas = controller.canvas
+        let bar = try #require(controller.statusBar)
+
+        controller.filterBarAction(nil)
+        let filterBar = try #require(controller.mediaCoordinator.filterBarForTesting)
+        #expect(filterBar.superview === canvas)
+        controller.window?.layoutIfNeeded()
+        canvas.layoutSubtreeIfNeeded()
+        var frame = try #require(controller.mediaCoordinator.filterBarFrame)
+        #expect(!frame.intersects(bar.frame))
+        #expect(frame.maxY <= bar.frame.minY + 0.5)
+        #expect(canvas.bounds.contains(frame))
+
+        // The strip's own toggle re-lays the bar out above it.
+        controller.setStatusBarVisible(false)
+        controller.window?.layoutIfNeeded()
+        let reclaimed = try #require(controller.mediaCoordinator.filterBarFrame)
+        #expect(reclaimed.maxY > frame.maxY)
+        controller.setStatusBarVisible(true)
+        controller.window?.layoutIfNeeded()
+        frame = try #require(controller.mediaCoordinator.filterBarFrame)
+        #expect(!frame.intersects(bar.frame))
     }
 }

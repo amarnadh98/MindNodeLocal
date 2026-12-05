@@ -311,6 +311,8 @@ public enum Migrations {
             return v3ToV4(model)
         case 4:
             return v4ToV5(model)
+        case 5:
+            return v5ToV6(model)
         default:
             return model
         }
@@ -369,6 +371,25 @@ public enum Migrations {
     static func v4ToV5(_ model: MapModel) -> MapModel {
         var migrated = model
         migrated.formatVersion = 5
+        return migrated
+    }
+
+    /// v5 → v6: `Node.sidePinned` (F-EDT-11, ADR-0041) distinguishes an
+    /// explicit user Pin Side from a side an earlier Balance assigned.
+    /// Before v6 every stored side came from an explicit user choice
+    /// (Balance did not yet persist one), so each node that has a side
+    /// is marked pinned: existing maps keep exactly the arrangement
+    /// their user chose, and only children without a side are free for
+    /// the first Balance. A node with no side stays unpinned.
+    static func v5ToV6(_ model: MapModel) -> MapModel {
+        var migrated = model
+        let pinnedIDs = migrated.nodes.compactMap { id, node in
+            node.side != nil && node.sidePinned == nil ? id : nil
+        }
+        for id in pinnedIDs {
+            migrated.nodes[id]?.sidePinned = true
+        }
+        migrated.formatVersion = 6
         return migrated
     }
 }

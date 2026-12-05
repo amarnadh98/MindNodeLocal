@@ -72,18 +72,35 @@ extension DocumentWindowController {
             syncViewSwitcher()
             return true
         case .media:
+            return mediaAndNoteEnabled
+        case .task:
             return !canvas.isEditing && !canvas.selection.isEmpty
-        case .task, .note:
-            return !canvas.isEditing && !canvas.selection.isEmpty
+        case .note:
+            return mediaAndNoteEnabled
         case .connection:
-            return canvas.selection.count == 1 || canvas.selection.count == 2
-        case .focus, .search, .more:
+            // Two selected nodes connect directly; one selected node
+            // starts the canvas's pending click, which needs a visible
+            // canvas (outline-only mode cannot complete it).
+            return canvas.selection.count == 2
+                || (canvas.selection.count == 1 && isCanvasPaneVisible)
+        case .focus:
+            // Focus dims and fits the canvas, so it is meaningful only
+            // where the map pane is on screen.
+            return document != nil && window != nil && isCanvasPaneVisible
+        case .search, .more:
             return document != nil && window != nil
         case .inspector, .notesSidebar:
             return true
         default:
             return nil
         }
+    }
+
+    /// Media and Note both need a node-anchored popover anchor: the
+    /// canvas node in Map/Side-by-side, the outline row in ⌘2.
+    private var mediaAndNoteEnabled: Bool {
+        guard !canvas.isEditing, let id = canvas.selection.sorted().first else { return false }
+        return selectionPopoverAnchor(id: id) != nil
     }
 
     // MARK: view switcher (⌘1 / ⌘2 / ⌘3)

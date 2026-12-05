@@ -24,10 +24,14 @@ on every camera frame.
    being the canvas (or outline/split) instance, so the view-mode swap,
    the inspector split and the existing identity-based tests are
    untouched. When the mode changes the controller re-parents the same
-   bar instance; it never rebuilds. Outline mode attaches it to the
-   outline pane; Side-by-side keeps it on the map pane, because a direct
-   subview of an `NSSplitView` becomes a third pane. The minimap's
-   bottom margin grows by the bar's height while both share the canvas.
+   bar instance — only when the host view actually changes — and it
+   never rebuilds. Outline mode attaches it to the outline pane;
+   Side-by-side keeps it on the map pane, because a direct subview of an
+   `NSSplitView` becomes a third pane. The minimap's bottom margin grows
+   by the bar's height while both share the canvas. The floating find
+   and filter bars dock **above** the strip's 22 pt (and re-dock when it
+   toggles), so a ⌘1/⌘2/⌘3 re-parent can never cover the find field or
+   steal its clicks.
 2. **Counts are computed on model changes only.** `makeStatusBarSnapshot`
    walks the node map once per store change and caches node count and
    task done/total in the view; camera frames call `setZoom(percent:)`,
@@ -41,18 +45,31 @@ on every camera frame.
 4. **The zoom face is a reset control.** Clicking it goes to 100 %
    through `canvas.zoomToScale(1)`; when already at 100 % it fits the map
    (⌘9), the two destinations the toolbar's zoom pull-down offers. It is
-   a borderless button with a VoiceOver label and tooltip.
+   a borderless button whose VoiceOver label names both behaviours for
+   the current percentage, plus a tooltip.
 5. **Visibility is a per-user preference, on by default.** The key is
-   `ShowsStatusBar`, shared by View ▸ **Show Status Bar** and
-   Settings ▸ Appearance. The menu item carries no key equivalent, so it
+   `arbor.showsStatusBar`, shared by View ▸ **Show Status Bar** and
+   Settings ▸ Appearance (the 1.0 spelling `ShowsStatusBar` is migrated
+   once at launch). The menu item carries no key equivalent, so it
    cannot collide with the §6.1 map (checked by grep). Absent storage
-   reads as visible; both doors write the same key and every open window
-   follows it immediately.
+   reads as visible. Both doors go through one
+   `applyStatusBarPreference` path that updates EVERY open document
+   window, so the menu checkmark, Settings and each strip agree.
 6. **Light/dark, Reduce Transparency and VoiceOver follow AppKit.** The
    visual-effect material is `.underWindowBackground` (the same fallback
    path the minimap uses), labels are `.secondaryLabelColor` at the small
    system size, and the bar is one labelled accessibility group with a
    readable summary.
+7. **Deviation from SPEC §4.1's drawing.** The spec sketches a
+   full-window-wide status line that auto-hides. Arbor instead makes it a
+   per-main-pane overlay at the very bottom, shows it by default, and
+   leaves hiding to the shared preference (View ▸ Show Status Bar,
+   Settings ▸ Appearance). Auto-hiding was rejected as unpredictable
+   chrome: the find bar needs a fixed bottom edge to dock against, and a
+   strip that vanishes on its own would move the minimap and the bars
+   underneath the pointer. The full-width row would also have to nest a
+   new content view around the canvas/outline/split swap, breaking the
+   view-identity contract the mode switch and the inspector rely on.
 
 ## Consequences
 

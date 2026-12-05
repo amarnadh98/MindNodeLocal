@@ -44,7 +44,7 @@ struct StructuralCommandTests {
         }
     }
 
-    @Test func balanceRemainsAvailableAndReRunsAfterANewBranch() throws {
+    @Test func balanceStaysAvailableOnlyWhileItWouldChangeSomething() throws {
         let (document, controller) = try makeDocument()
         defer { document.close() }
         let rootID = try #require(document.model.roots.first)
@@ -64,7 +64,9 @@ struct StructuralCommandTests {
         #expect(controller.validateMenuItem(item), "available before the first pass")
 
         controller.balanceMapAction(nil)
-        #expect(controller.validateMenuItem(item), "and after it — Balance is repeatable")
+        #expect(
+            !controller.validateMenuItem(item),
+            "after the pass the partition already matches, so it disables honestly")
 
         // An identical second pass registers no undo step.
         document.undoManager?.removeAllActions()
@@ -72,7 +74,7 @@ struct StructuralCommandTests {
         #expect(document.undoManager?.canUndo == false, "nothing moved, no empty step")
 
         // A new branch re-partitions; one undo restores the previous
-        // pins exactly.
+        // sides exactly.
         let newBranch = try addNode("D", parent: rootID, in: document)
         let before = childIDs.map { document.model.nodes[$0]?.side }
         document.undoManager?.removeAllActions()
@@ -81,6 +83,39 @@ struct StructuralCommandTests {
         document.undoManager?.undo()
         #expect(childIDs.map { document.model.nodes[$0]?.side } == before)
         #expect(document.model.nodes[newBranch]?.side == nil)
+    }
+
+    @Test func anExplicitPinSurvivesBalanceAndStaysPinned() throws {
+        let (document, controller) = try makeDocument()
+        defer { document.close() }
+        let rootID = try #require(document.model.roots.first)
+        var childIDs: [String] = []
+        for title in ["A", "B", "C"] {
+            childIDs.append(try addNode(title, parent: rootID, in: document))
+        }
+        // Pin C to the left through the real menu action.
+        controller.canvas.setSelection([childIDs[2]])
+        let pinLeft = NSMenuItem(
+            title: "Left", action: #selector(DocumentWindowController.pinSideAction(_:)),
+            keyEquivalent: "")
+        pinLeft.tag = 0
+        controller.pinSideAction(pinLeft)
+        document.undoManager?.removeAllActions()
+
+        controller.balanceMapAction(nil)
+        #expect(document.model.nodes[childIDs[2]]?.side == .left, "the user's pin wins")
+        #expect(document.model.nodes[childIDs[2]]?.sidePinned == true)
+        #expect(document.model.nodes[childIDs[0]]?.sidePinned == nil, "balance assignments are free")
+
+        // Pin Side ▸ Automatic clears it again.
+        controller.canvas.setSelection([childIDs[2]])
+        let automatic = NSMenuItem(
+            title: "Automatic", action: #selector(DocumentWindowController.pinSideAction(_:)),
+            keyEquivalent: "")
+        automatic.tag = 2
+        controller.pinSideAction(automatic)
+        #expect(document.model.nodes[childIDs[2]]?.side == nil)
+        #expect(document.model.nodes[childIDs[2]]?.sidePinned == nil)
     }
 
     // MARK: Sort Children (⌃⌥⌘A)

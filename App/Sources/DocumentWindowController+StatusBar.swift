@@ -27,12 +27,25 @@ extension DocumentWindowController {
     }
 
     /// View ▸ Show Status Bar: flips the persisted preference and
-    /// applies it to this window immediately.
+    /// applies it to EVERY document window — the same path Settings ▸
+    /// Appearance takes, so the menu checkmark, the strip and the
+    /// preference never disagree.
     @objc func toggleStatusBarAction(_ sender: Any?) {
         let updated = !DocumentPreferences.statusBarVisible
         DocumentPreferences.statusBarVisible = updated
-        setStatusBarVisible(updated)
-        documentToolbar?.validateVisibleItems()
+        Self.applyStatusBarPreference(updated)
+    }
+
+    /// The one application path for the preference (View menu and
+    /// Settings). Every open document window follows immediately.
+    static func applyStatusBarPreference(_ visible: Bool) {
+        for window in NSApp.windows {
+            guard let controller = window.windowController as? DocumentWindowController else {
+                continue
+            }
+            controller.setStatusBarVisible(visible)
+            controller.documentToolbar?.validateVisibleItems()
+        }
     }
 
     func setStatusBarVisible(_ visible: Bool) {
@@ -43,11 +56,17 @@ extension DocumentWindowController {
             refreshStatusBar()
         }
         updateMinimapForStatusBar()
+        // The find/filter bars sit above the strip; a toggle re-lays
+        // them out so neither ever covers the strip or its clicks.
+        relayoutBottomBars()
     }
 
     /// Re-parents the strip onto whichever main view is showing (map,
     /// outline, side-by-side). With a trailing split installed the view
     /// lives inside the split's main item, so this keeps working.
+    /// Re-parenting happens only when the host view actually changes;
+    /// the floating bars are docked above the strip's footprint, so the
+    /// strip can never cover an open find or filter bar.
     func attachStatusBar() {
         guard let bar = statusBar, !bar.isHidden else { return }
         bar.attach(to: statusBarHost)
@@ -62,6 +81,21 @@ extension DocumentWindowController {
         case .map, .sideBySide: canvas
         case .outline: outlineController.view
         }
+    }
+
+    /// The strip's footprint at the bottom of the visible main view
+    /// (0 while hidden). The find and filter bars subtract this so they
+    /// always sit above it.
+    var statusBarBottomInset: CGFloat {
+        guard let bar = statusBar, !bar.isHidden else { return 0 }
+        return StatusBarView.height
+    }
+
+    /// Re-lays the floating bottom bars after the strip appears,
+    /// disappears or changes host.
+    func relayoutBottomBars() {
+        focusFind.layoutForChromeChange()
+        mediaCoordinator.layoutForChromeChange()
     }
 
     /// The minimap keeps its bottom-right corner clear of the strip's

@@ -865,6 +865,9 @@ extension AppDelegate {
     /// endpoint) and F-INT-2 (indexing each map for Spotlight as it is
     /// saved).
     func runLaunchTasks() {
+        // The status bar's key moved under the `arbor.` prefix; carry a
+        // stored 1.0 preference forward before any window reads it.
+        AppSettings.migrateLegacyKeys()
         ThemeCatalog.migrateDefaultThemeToStudio()
         // ADR-0037: the v1 clear is one-shot and "paper" reappeared
         // after its flag was set; clear the stale default once more.

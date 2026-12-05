@@ -218,8 +218,28 @@ extension MediaCoordinator {
     private func positionFilterBar() {
         guard let bar = filterBar, let container = bar.superview else { return }
         let height = FilterBarView.barHeight
-        bar.frame = NSRect(x: 0, y: container.bounds.height - height, width: container.bounds.width, height: height)
+        // SPEC §4.1: the status strip owns the very bottom edge; the
+        // flipped canvas docks the bar just above it. Unflipped
+        // containers dock at the top, clear of the strip.
+        let inset = container.isFlipped ? (controller?.statusBarBottomInset ?? 0) : 0
+        bar.frame = NSRect(
+            x: 0, y: container.bounds.height - height - inset,
+            width: container.bounds.width, height: height)
         bar.autoresizingMask = [.width, .minYMargin]
+    }
+
+    /// Test seam: the filter bar's current frame (nil while closed).
+    var filterBarFrame: NSRect? { filterBar?.frame }
+
+    /// Test seam: the open bar itself, so a test can prove z-order and
+    /// hit-testability against the status strip.
+    var filterBarForTesting: NSView? { filterBar }
+
+    /// The status strip appeared, disappeared or moved: re-dock the open
+    /// filter bar above it.
+    func layoutForChromeChange() {
+        guard filterBar != nil else { return }
+        positionFilterBar()
     }
 
     private func promptFilterName() -> String? {

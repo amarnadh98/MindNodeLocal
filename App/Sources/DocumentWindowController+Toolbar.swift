@@ -56,18 +56,18 @@ extension DocumentWindowController {
     /// under `.v4`).
     static let toolbarAutosaveName = "ArborDocumentToolbar.v4"
 
-    /// The default item order (SPEC §4.1). MindNode-like restraint:
-    /// view switcher, the two creation doors, the content group, Focus,
-    /// then Present/More/Search and the two sidebar toggles, with the
-    /// zoom face and minimap at the trailing edge. Everything else
-    /// (Delete, Fold, Theme, Slides, the zoom stepper, Fit) is in the
-    /// Customize Toolbar palette.
+    /// The default item order (SPEC §4.1, plus ADR-0036's theme door).
+    /// MindNode-like restraint: view switcher, the two creation doors,
+    /// the content group, Focus, then Present/More/Theme/Search and the
+    /// two sidebar toggles, with the zoom face and minimap at the
+    /// trailing edge. Everything else (Delete, Fold, Slides, the zoom
+    /// stepper, Fit) is in the Customize Toolbar palette.
     static let defaultToolbarItemOrder: [NSToolbarItem.Identifier] = [
         .viewSwitcher,
         .addChild, .addSibling,
         .media, .task, .note, .connection, .focus,
         .flexibleSpace,
-        .present, .more, .search, .inspector, .notesSidebar,
+        .present, .more, .theme, .search, .inspector, .notesSidebar,
         .zoomPercent, .minimap,
     ]
 

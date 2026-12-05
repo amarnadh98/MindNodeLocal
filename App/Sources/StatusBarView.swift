@@ -59,6 +59,8 @@ final class StatusBarView: NSVisualEffectView {
     /// Pins the strip to the visual bottom of `host`. Auto Layout's
     /// bottom anchor is orientation-independent, unlike an autoresizing
     /// mask in a flipped canvas versus an unflipped split/outline view.
+    /// The strip is an overlay like the minimap; the find/filter bars
+    /// are docked ABOVE its 22 pt, so z-order never lets them collide.
     func attach(to host: NSView) {
         guard superview !== host else { return }
         NSLayoutConstraint.deactivate(edgeConstraints)
@@ -93,7 +95,7 @@ final class StatusBarView: NSVisualEffectView {
         self.snapshot = snapshot
         zoomButton.title = "\(snapshot.zoomPercent)%"
         zoomButton.setAccessibilityLabel(
-            "Zoom \(snapshot.zoomPercent) percent, click to reset")
+            Self.zoomAccessibilityLabel(percent: snapshot.zoomPercent))
         summaryLabel.stringValue = snapshot.summaryText
         summaryLabel.setAccessibilityLabel(accessibilitySummary(snapshot))
     }
@@ -104,7 +106,7 @@ final class StatusBarView: NSVisualEffectView {
         guard snapshot.zoomPercent != percent else { return }
         snapshot.zoomPercent = percent
         zoomButton.title = "\(percent)%"
-        zoomButton.setAccessibilityLabel("Zoom \(percent) percent, click to reset")
+        zoomButton.setAccessibilityLabel(Self.zoomAccessibilityLabel(percent: percent))
     }
 
     // MARK: construction
@@ -154,8 +156,8 @@ final class StatusBarView: NSVisualEffectView {
         zoomButton.target = self
         zoomButton.action = #selector(zoomPressed)
         zoomButton.toolTip = "Click to reset to 100% (click again to fit)"
-        zoomButton.setAccessibilityLabel("Zoom 100 percent, click to reset")
-        zoomButton.setAccessibilityHelp("Resets to 100%, then fits the map on the next click.")
+        zoomButton.setAccessibilityLabel(Self.zoomAccessibilityLabel(percent: 100))
+        zoomButton.setAccessibilityHelp(Self.zoomAccessibilityHelp)
         zoomButton.setContentHuggingPriority(.required, for: .horizontal)
     }
 
@@ -177,6 +179,18 @@ final class StatusBarView: NSVisualEffectView {
         }
         return parts.joined(separator: ", ")
     }
+
+    /// The zoom face does two things, so the label names both: at any
+    /// other zoom a click resets to 100%, and at 100% it fits the map
+    /// (the same two destinations the toolbar's pull-down offers).
+    static func zoomAccessibilityLabel(percent: Int) -> String {
+        percent == 100
+            ? "Zoom 100 percent, click to fit the map"
+            : "Zoom \(percent) percent, click to reset to 100 percent"
+    }
+
+    static let zoomAccessibilityHelp =
+        "Resets to 100%, then fits the map on the next click."
 
     // MARK: actions
 

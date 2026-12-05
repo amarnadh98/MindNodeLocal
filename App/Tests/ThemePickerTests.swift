@@ -208,7 +208,7 @@ struct ThemePickerTests {
         controller.canvas.setSelection([])
         #expect(controller.validateToolbarItem(item))
 
-        // The real window's toolbar installs it (the `.v3` autosave
+        // The real window's toolbar installs it (the `.v4` autosave
         // reset hands the new default item to existing users).
         let toolbar = try #require(controller.window?.toolbar)
         #expect(toolbar.items.map(\.itemIdentifier).contains(.theme))

@@ -59,7 +59,11 @@ extension DocumentWindowController {
             window.makeFirstResponder(mode == .map ? canvas : outlineController.outlineView)
         }
         // SPEC §4.1: the strip rides under whichever main view shows.
+        // `attach` only moves it when the host actually changes, and it
+        // is inserted behind the floating bars, so a view switch never
+        // raises it over an open find/filter bar.
         attachStatusBar()
+        relayoutBottomBars()
         syncViewSwitcher()
         scheduleViewStateSave()
     }
