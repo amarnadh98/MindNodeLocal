@@ -44,11 +44,19 @@ extension CanvasView {
         layerTree.setAddHandles(wanted, camera: camera, color: selectionColor)
     }
 
-    /// `id`'s declared structure when it is a root (nil for non-roots
-    /// and unset roots — the resolver treats both as balanced).
+    /// The declared structure of `id`'s tree (nil when the containing
+    /// root has no override — the resolver treats that as balanced).
+    /// Non-roots inherit it, so a timeline milestone's "+" can honour
+    /// the spine it hangs off.
     private func declaredStructure(of id: String) -> LayoutStructure? {
-        guard let node = dragModel?.nodes[id], node.parent == nil else { return nil }
-        return LayoutStructure(rawValue: node.structure ?? "")
+        guard let model = dragModel, let node = model.nodes[id] else { return nil }
+        var root = node
+        var seen: Set<String> = [id]
+        while let parent = root.parent, !seen.contains(parent), let above = model.nodes[parent] {
+            seen.insert(parent)
+            root = above
+        }
+        return LayoutStructure(rawValue: root.structure ?? "")
     }
 
     /// One pointer move (mouseMoved/mouseExited, CanvasView+Decorations):

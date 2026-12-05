@@ -23,7 +23,10 @@ geometry so their branches read correctly.
      bounding radius plus the level gap, and (b) the radius at which every
      node's bounding circle fits inside its wedge with half a sibling gap.
      That makes same-ring and adjacent-ring overlap impossible by
-     construction for arbitrary node sizes. The root stays at `(0, 0)`.
+     construction for arbitrary node sizes. A child's wedge is floored at
+     10° (or an equal share when even that does not fit), so a wildly
+     unbalanced tree cannot drive the ring-fit radius to infinity. The
+     root stays at `(0, 0)`.
    - `TreeListLayout` stacks pre-order rows and sets `x = depth × indent`
      (indent = level gap + sibling gap), so every node owns a distinct
      row and overlap cannot occur regardless of width.
@@ -42,12 +45,31 @@ geometry so their branches read correctly.
    as it already did for any unknown value. A canvas test pins that
    fallback.
 3. **Connector geometry follows the structure.** The canvas picks
-   anchors per edge: down/up for tree/list, horizontal at the timeline
-   head then vertical inside a milestone, right for fishbone ribs, and
-   the nearest horizontal/vertical side for radial. Root "+" handles
-   expose all four sides for radial, below for tree/list, and right for
-   timeline/fishbone.
-4. **Incremental == full by construction.** The four placers are not
+   anchors per edge: horizontal at the timeline head then vertical inside
+   a milestone, right for fishbone ribs, and the nearest horizontal/
+   vertical side for radial. Tree/list draws an **outline rail**: the
+   connector leaves the parent's bottom edge at a rail halfway between
+   the two columns and enters each child's left mid-edge. Because the
+   rail is strictly left of the child column, a wide parent's connector
+   can no longer sweep across an earlier sibling row (the regression an
+   actual-cubic geometry test now pins).
+4. **The Node Well follows where children grow.** A node with branches
+   puts its "+" on the side those branches leave towards, so an
+   above-spine timeline milestone grows upward even though its incoming
+   spine branch runs horizontally; a childless timeline milestone uses
+   its side of the spine. Radial roots offer a single "+" (its layout
+   ignores side pins), tree/list roots below, timeline/fishbone roots
+   right.
+5. **Drag and arrow navigation read the structure, not the branch
+   axis.** Sibling stacking for a drop is derived from the children's
+   frames (`tree.list` rows are vertical; timeline/fishbone level-1
+   milestones and ribs are horizontal; radial is ordered clockwise by
+   angle around the parent), with the branch axis only as a fallback.
+   Arrows mirror that: tree/list ↑/↓ walk visible rows and ←/→ go to
+   parent/first child; timeline/fishbone ←/→ step between level-1
+   siblings along the spine (← past the first returns to the head) while
+   deeper subtrees keep the branch rules.
+6. **Incremental == full by construction.** The four placers are not
    per-level tidy-tree contour stacks, so they do not reuse
    `LayoutState` entries. `IncrementalLayout.update` materializes the
    source tree for these structures and runs the same full placer; the
@@ -65,6 +87,8 @@ geometry so their branches read correctly.
 - The generic structure suites now cover all ten structures: every node
   once, root at origin, no overlaps on random trees, determinism and
   incremental equality. Structure-specific tests pin wedge
-  proportionality, indentation, timeline alternation and the ±60° ribs.
+  proportionality and the floored unbalance case, indentation, timeline
+  alternation, the ±60° ribs, the tree/list rail on a wide parent,
+  per-structure drop slots, Node Well sides and arrow semantics.
 - No migration or fixture is required, and older readers cannot crash on
   a newer map's structure string.

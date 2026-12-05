@@ -62,6 +62,30 @@ struct MoreLayoutTests {
         #expect(abs((one.width + two.width + three.width) - 2 * CGFloat.pi) < 0.001)
     }
 
+    /// A tiny subtree's proportional wedge would approach zero as its
+    /// siblings grow, and the ring-fit radius `(r + gap/2)/sin(w/2)`
+    /// would approach infinity. The wedge floor keeps the ring finite
+    /// while larger siblings still take the proportional share.
+    @Test func radialFloorsATinyWedgeInsteadOfBlowingUpTheRing() throws {
+        let leaves = (0..<200).map { node("h\($0)", 80, 24) }
+        let tree = node(
+            "root", 100, 40,
+            [
+                node("huge", 80, 24, leaves),
+                node("tiny", 60, 20),
+            ])
+        let wedges = RadialLayout.wedgeMap(root: tree)
+        let tinyWedge = try #require(wedges["tiny"])
+        #expect(tinyWedge.width >= RadialLayout.minimumWedge - 0.001)
+
+        let frames = TreeLayout.layout(root: tree, structure: .radial)
+        let root = try #require(frames["root"])
+        let tiny = try #require(frames["tiny"])
+        let radius = hypot(tiny.midX - root.midX, tiny.midY - root.midY)
+        #expect(radius.isFinite)
+        #expect(radius < 1_000, "the ring radius stays bounded on an unbalanced tree")
+    }
+
     @Test func radialChildrenSurroundTheRoot() throws {
         let tree = sampleTree()
         let frames = TreeLayout.layout(root: tree, structure: .radial)

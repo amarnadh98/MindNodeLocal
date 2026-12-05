@@ -18,6 +18,14 @@ import Foundation
 /// sizes, and the pass is linear in the number of nodes: one leaf-count
 /// post-order, one wedge assignment, one placement loop.
 enum RadialLayout {
+    /// The narrowest wedge any child may receive. Splitting a parent's
+    /// span by leaf count alone can hand a tiny subtree a near-zero
+    /// wedge, and the ring-fit radius `(r + gap/2) / sin(wedge/2)` then
+    /// explodes; flooring the angle keeps every ring finite for wildly
+    /// unbalanced trees while leaving proportional wedges (the common
+    /// case, all above the floor) untouched.
+    static let minimumWedge: CGFloat = 2 * .pi / 36
+
     struct Wedge: Equatable {
         let lo: CGFloat
         let hi: CGFloat
@@ -124,15 +132,48 @@ enum RadialLayout {
         guard !node.children.isEmpty else { return }
         let total = node.children.reduce(0) { $0 + (leaves[$1.id] ?? 1) }
         guard total > 0 else { return }
-        let span = hi - lo
+        let spans = childSpans(
+            weights: node.children.map { leaves[$0.id] ?? 1 }, span: hi - lo)
         var cursor = lo
-        for child in node.children {
-            let childSpan = span * CGFloat(leaves[child.id] ?? 1) / CGFloat(total)
+        for (child, childSpan) in zip(node.children, spans) {
             assignWedges(
                 child, lo: cursor, hi: cursor + childSpan, depth: depth + 1,
                 leaves: leaves, into: &wedges)
             cursor += childSpan
         }
+    }
+
+    /// The angular span each child receives: proportional to its leaf
+    /// weight, but never below `minimumWedge` (or an equal share when
+    /// even the floor does not fit). Floored children are taken out of
+    /// the proportional pool first, so the rest still add up to `span`.
+    private static func childSpans(weights: [Int], span: CGFloat) -> [CGFloat] {
+        let count = weights.count
+        guard count > 0, span > 0 else { return Array(repeating: 0, count: count) }
+        let floor = min(minimumWedge, span / CGFloat(count))
+        var spans = [CGFloat](repeating: 0, count: count)
+        var active = Array(0..<count)
+        var remaining = span
+        while !active.isEmpty {
+            let weight = active.reduce(CGFloat(0)) { $0 + CGFloat(weights[$1]) }
+            func share(_ index: Int) -> CGFloat {
+                weight > 0
+                    ? remaining * CGFloat(weights[index]) / weight
+                    : remaining / CGFloat(active.count)
+            }
+            let floored = active.filter { share($0) < floor }
+            guard !floored.isEmpty else {
+                for index in active { spans[index] = share(index) }
+                break
+            }
+            for index in floored {
+                spans[index] = floor
+                remaining = max(0, remaining - floor)
+            }
+            let flooredSet = Set(floored)
+            active.removeAll { flooredSet.contains($0) }
+        }
+        return spans
     }
 
     private static func collectItems(

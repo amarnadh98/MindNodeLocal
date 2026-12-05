@@ -582,14 +582,19 @@ public enum SceneGeometry {
             let parentFrame = nodes[id]?.frame ?? .zero
             for childID in children {
                 guard let childScene = nodes[childID] else { continue }
-                let (direction, branchAxis) = branchGeometry(
+                let geometry = branchGeometry(
                     structure: structure, parentLevel: parentInfo.level,
                     parentFrame: parentFrame, childFrame: childScene.frame)
-                let from = NodeRenderer.outgoingAnchor(
-                    style: parentStyle, frame: parentFrame, direction: direction)
+                let direction = geometry.direction
+                let from =
+                    geometry.from
+                    ?? NodeRenderer.outgoingAnchor(
+                        style: parentStyle, frame: parentFrame, direction: direction)
                 let childStyle = childScene.style
-                let to = NodeRenderer.incomingAnchor(
-                    style: childStyle, frame: childScene.frame, direction: direction)
+                let to =
+                    geometry.to
+                    ?? NodeRenderer.incomingAnchor(
+                        style: childStyle, frame: childScene.frame, direction: direction)
                 // ADR-0028: the child node's branch overrides color the
                 // connector from its parent to it (each node owns exactly
                 // one incoming branch; roots have none).
@@ -613,7 +618,7 @@ public enum SceneGeometry {
                         from: from,
                         to: to,
                         direction: direction,
-                        axis: branchAxis,
+                        axis: geometry.axis,
                         startWidth: widths.start,
                         endWidth: widths.end,
                         color: color,
@@ -625,42 +630,75 @@ public enum SceneGeometry {
         return result
     }
 
-    /// A connector's anchor direction and path axis for one parent→child
-    /// edge. The tidy structures are fixed-axis; radial picks the nearest
-    /// axis to the child's bearing, timeline is horizontal from the head
-    /// and vertical inside each milestone, and fishbone's ribs all run
-    /// right from the head.
+    /// A connector's anchors and path shape for one parent→child edge.
+    /// The tidy structures are fixed-axis; radial picks the nearest axis
+    /// to the child's bearing, timeline is horizontal from the head and
+    /// vertical inside each milestone, and fishbone's ribs all run right
+    /// from the head. Tree/list overrides the anchors with an outline
+    /// rail (see `treeListGeometry`).
+    private struct BranchGeometry {
+        let direction: BranchDirection
+        let axis: LayoutAxis
+        var from: CGPoint? = nil
+        var to: CGPoint? = nil
+    }
+
     private static func branchGeometry(
         structure: LayoutStructure,
         parentLevel: Int,
         parentFrame: CGRect,
         childFrame: CGRect
-    ) -> (BranchDirection, LayoutAxis) {
+    ) -> BranchGeometry {
         switch structure {
         case .mindmapBalanced:
-            return (childFrame.midX >= parentFrame.midX ? .right : .left, .horizontal)
+            return BranchGeometry(
+                direction: childFrame.midX >= parentFrame.midX ? .right : .left,
+                axis: .horizontal)
         case .mindmapRight, .logicChartRight, .fishbone:
-            return (.right, .horizontal)
+            return BranchGeometry(direction: .right, axis: .horizontal)
         case .mindmapLeft:
-            return (.left, .horizontal)
+            return BranchGeometry(direction: .left, axis: .horizontal)
         case .orgDown:
-            return (.down, .vertical)
+            return BranchGeometry(direction: .down, axis: .vertical)
         case .orgUp:
-            return (.up, .vertical)
+            return BranchGeometry(direction: .up, axis: .vertical)
         case .radial:
             let dx = childFrame.midX - parentFrame.midX
             let dy = childFrame.midY - parentFrame.midY
             if abs(dx) >= abs(dy) {
-                return (dx >= 0 ? .right : .left, .horizontal)
+                return BranchGeometry(
+                    direction: dx >= 0 ? .right : .left, axis: .horizontal)
             }
-            return (dy >= 0 ? .down : .up, .vertical)
+            return BranchGeometry(
+                direction: dy >= 0 ? .down : .up, axis: .vertical)
         case .treeList:
-            return (.down, .vertical)
+            return treeListGeometry(parentFrame: parentFrame, childFrame: childFrame)
         case .timeline:
             if parentLevel == 0 {
-                return (.right, .horizontal)
+                return BranchGeometry(direction: .right, axis: .horizontal)
             }
-            return (childFrame.midY >= parentFrame.midY ? .down : .up, .vertical)
+            return BranchGeometry(
+                direction: childFrame.midY >= parentFrame.midY ? .down : .up,
+                axis: .vertical)
         }
+    }
+
+    /// Tree/list's outline rail. Every row sits at `x = depth × indent`,
+    /// so the column gap between a parent and its children is exactly one
+    /// indent. The connector leaves the parent's bottom edge on a rail
+    /// halfway between the two columns and enters each child's left edge
+    /// at its mid-height. The rail is strictly left of the child column,
+    /// so the curve can never pass through an earlier sibling's row (a
+    /// wide parent's bottom-centre anchor used to sweep across it).
+    private static func treeListGeometry(
+        parentFrame: CGRect, childFrame: CGRect
+    ) -> BranchGeometry {
+        let railX = min(
+            (parentFrame.minX + childFrame.minX) / 2, parentFrame.maxX)
+        return BranchGeometry(
+            direction: .down,
+            axis: .vertical,
+            from: CGPoint(x: railX, y: parentFrame.maxY),
+            to: CGPoint(x: childFrame.minX, y: childFrame.midY))
     }
 }
