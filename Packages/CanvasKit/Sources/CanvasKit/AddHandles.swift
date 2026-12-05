@@ -47,9 +47,9 @@ public struct AddHandle: Equatable, Sendable {
 /// its *declared* structure (nil or `mindmap.balanced` = balanced): a
 /// balanced root always offers both sides, no matter where its current
 /// children happen to sit — a left child stays legal even when every
-/// existing child is pinned right. Only an explicitly one-sided
-/// structure (`mindmap.right`/`mindmap.left`/`logic.right`) or a
-/// vertical org chart restricts the sides.
+/// existing child is pinned right. One-sided and vertical structures
+/// restrict the sides; a radial root offers all four because its
+/// children can truly emerge in any direction.
 public enum AddHandleResolver {
     public static func handles(
         for id: String, in scene: CanvasScene, rootStructure: LayoutStructure? = nil
@@ -88,6 +88,12 @@ public enum AddHandleResolver {
             return [.below]
         case .orgUp:
             return [.above]
+        case .radial:
+            return [.left, .right, .above, .below]
+        case .treeList:
+            return [.below]
+        case .timeline, .fishbone:
+            return [.right]
         }
     }
 

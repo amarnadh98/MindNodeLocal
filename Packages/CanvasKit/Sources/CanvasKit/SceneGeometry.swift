@@ -425,7 +425,9 @@ public enum SceneGeometry {
                 model: model, rootID: rootID, theme: theme,
                 rainbowOverride: model.theme?.overrides?.rainbowBranches)
             let axis: LayoutAxis =
-                structure == .orgDown || structure == .orgUp ? .vertical : .horizontal
+                structure == .orgDown || structure == .orgUp
+                    || structure == .treeList || structure == .timeline
+                ? .vertical : .horizontal
             rootAxes[rootID] = axis
 
             // Final placed frames: auto layout + root stacking + manual
@@ -560,18 +562,6 @@ public enum SceneGeometry {
         // Hoisted per root: the theme's line style, re-read per branch
         // otherwise (§11.8).
         let themeLineStyle = caches.theme.branch.lineStyle
-        let (axis, directions): (LayoutAxis, (BranchDirection, BranchDirection)) = {
-            switch structure {
-            case .mindmapBalanced, .mindmapRight, .logicChartRight:
-                (.horizontal, (.right, .left))
-            case .mindmapLeft:
-                (.horizontal, (.left, .right))
-            case .orgDown:
-                (.vertical, (.down, .down))
-            case .orgUp:
-                (.vertical, (.up, .up))
-            }
-        }()
 
         func walk(_ id: String, parentInfo: (level: Int, index: Int)) {
             guard let node = model.nodes[id] else { return }
@@ -592,13 +582,9 @@ public enum SceneGeometry {
             let parentFrame = nodes[id]?.frame ?? .zero
             for childID in children {
                 guard let childScene = nodes[childID] else { continue }
-                let direction: BranchDirection
-                switch structure {
-                case .mindmapBalanced:
-                    direction = childScene.frame.midX >= parentFrame.midX ? directions.0 : directions.1
-                default:
-                    direction = directions.0
-                }
+                let (direction, branchAxis) = branchGeometry(
+                    structure: structure, parentLevel: parentInfo.level,
+                    parentFrame: parentFrame, childFrame: childScene.frame)
                 let from = NodeRenderer.outgoingAnchor(
                     style: parentStyle, frame: parentFrame, direction: direction)
                 let childStyle = childScene.style
@@ -627,7 +613,7 @@ public enum SceneGeometry {
                         from: from,
                         to: to,
                         direction: direction,
-                        axis: axis,
+                        axis: branchAxis,
                         startWidth: widths.start,
                         endWidth: widths.end,
                         color: color,
@@ -637,5 +623,44 @@ public enum SceneGeometry {
         }
         walk(rootID, parentInfo: (level: 0, index: 0))
         return result
+    }
+
+    /// A connector's anchor direction and path axis for one parent→child
+    /// edge. The tidy structures are fixed-axis; radial picks the nearest
+    /// axis to the child's bearing, timeline is horizontal from the head
+    /// and vertical inside each milestone, and fishbone's ribs all run
+    /// right from the head.
+    private static func branchGeometry(
+        structure: LayoutStructure,
+        parentLevel: Int,
+        parentFrame: CGRect,
+        childFrame: CGRect
+    ) -> (BranchDirection, LayoutAxis) {
+        switch structure {
+        case .mindmapBalanced:
+            return (childFrame.midX >= parentFrame.midX ? .right : .left, .horizontal)
+        case .mindmapRight, .logicChartRight, .fishbone:
+            return (.right, .horizontal)
+        case .mindmapLeft:
+            return (.left, .horizontal)
+        case .orgDown:
+            return (.down, .vertical)
+        case .orgUp:
+            return (.up, .vertical)
+        case .radial:
+            let dx = childFrame.midX - parentFrame.midX
+            let dy = childFrame.midY - parentFrame.midY
+            if abs(dx) >= abs(dy) {
+                return (dx >= 0 ? .right : .left, .horizontal)
+            }
+            return (dy >= 0 ? .down : .up, .vertical)
+        case .treeList:
+            return (.down, .vertical)
+        case .timeline:
+            if parentLevel == 0 {
+                return (.right, .horizontal)
+            }
+            return (childFrame.midY >= parentFrame.midY ? .down : .up, .vertical)
+        }
     }
 }
