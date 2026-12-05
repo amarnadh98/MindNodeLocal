@@ -102,21 +102,21 @@ struct StructuralCommandTests {
         let (document, controller) = try makeDocument()
         defer { document.close() }
         let rootID = try #require(document.model.roots.first)
-        let a = try addNode("A", parent: rootID, in: document)
-        let b = try addNode("B", parent: rootID, in: document)
-        try document.store.perform(.setOffset(id: a, offset: ModelOffset(x: 10, y: -4)))
-        try document.store.perform(.setOffset(id: b, offset: ModelOffset(x: -2, y: 6)))
+        let nodeA = try addNode("A", parent: rootID, in: document)
+        let nodeB = try addNode("B", parent: rootID, in: document)
+        try document.store.perform(.setOffset(id: nodeA, offset: ModelOffset(x: 10, y: -4)))
+        try document.store.perform(.setOffset(id: nodeB, offset: ModelOffset(x: -2, y: 6)))
         document.undoManager?.removeAllActions()
-        controller.canvas.setSelection([a, b])
+        controller.canvas.setSelection([nodeA, nodeB])
 
         controller.resetPositionAction(nil)
 
-        #expect(document.model.nodes[a]?.offset == nil)
-        #expect(document.model.nodes[b]?.offset == nil)
+        #expect(document.model.nodes[nodeA]?.offset == nil)
+        #expect(document.model.nodes[nodeB]?.offset == nil)
 
         document.undoManager?.undo()
-        #expect(document.model.nodes[a]?.offset == ModelOffset(x: 10, y: -4))
-        #expect(document.model.nodes[b]?.offset == ModelOffset(x: -2, y: 6))
+        #expect(document.model.nodes[nodeA]?.offset == ModelOffset(x: 10, y: -4))
+        #expect(document.model.nodes[nodeB]?.offset == ModelOffset(x: -2, y: 6))
     }
 
     // MARK: Pin Side
@@ -125,26 +125,26 @@ struct StructuralCommandTests {
         let (document, controller) = try makeDocument()
         defer { document.close() }
         let rootID = try #require(document.model.roots.first)
-        let a = try addNode("A", parent: rootID, in: document)
-        let b = try addNode("B", parent: rootID, in: document)
+        let nodeA = try addNode("A", parent: rootID, in: document)
+        let nodeB = try addNode("B", parent: rootID, in: document)
         document.undoManager?.removeAllActions()
-        controller.canvas.setSelection([a, b])
+        controller.canvas.setSelection([nodeA, nodeB])
 
         let left = NSMenuItem(
             title: "Left", action: #selector(DocumentWindowController.pinSideAction(_:)),
             keyEquivalent: "")
         left.tag = 0
         controller.pinSideAction(left)
-        #expect(document.model.nodes[a]?.side == .left)
-        #expect(document.model.nodes[b]?.side == .left)
+        #expect(document.model.nodes[nodeA]?.side == .left)
+        #expect(document.model.nodes[nodeB]?.side == .left)
 
         // The radio shows the selection's shared side.
         #expect(controller.validateMenuItem(left))
         #expect(left.state == .on)
 
         document.undoManager?.undo()
-        #expect(document.model.nodes[a]?.side == nil)
-        #expect(document.model.nodes[b]?.side == nil)
+        #expect(document.model.nodes[nodeA]?.side == nil)
+        #expect(document.model.nodes[nodeB]?.side == nil)
     }
 
     @Test func pinSideIgnoresNodesThatAreNotRootChildren() throws {
