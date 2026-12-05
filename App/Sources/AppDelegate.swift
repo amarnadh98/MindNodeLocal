@@ -20,9 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the user's documents. Applying one immediately would headless-write
     /// the Inbox just before a restoring `MapDocument` autosaves over it,
     /// so the gate holds them until launch and restoration are done.
-    let shareCaptures = ShareLaunchGate { id in
-        AutomationRouter.shared.openCapture(id: id)
-    }
+    /// Hosted tests swap in a fresh gate through
+    /// `beginFreshShareCaptureGateForTesting()` and restore this one after.
+    private(set) var shareCaptures = AppDelegate.makeShareCaptureGate()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // SPEC §12 / ADR-0021: before anything can construct the
@@ -867,5 +867,30 @@ extension AppDelegate {
     /// window at launch would only get in their way.
     static func opensUntitledMap(welcomeShowing: Bool, isTestHost: Bool) -> Bool {
         !welcomeShowing && !isTestHost
+    }
+
+    /// F-INT-6's production gate: a capture id is applied through the
+    /// router's capture path once launch and restoration are done.
+    private static func makeShareCaptureGate() -> ShareLaunchGate {
+        ShareLaunchGate { id in
+            AutomationRouter.shared.openCapture(id: id)
+        }
+    }
+
+    /// Test seam (F-INT-6): a hosted test host has already launched and
+    /// activated, so its long-lived gate is permanently ready and a capture
+    /// would apply immediately instead of waiting. Swapping in a fresh gate
+    /// — one that has not yet seen launch or restoration — lets a test drive
+    /// the queue path independently of test order. Always restore the
+    /// returned gate with `restoreShareCaptureGate(_:)`.
+    @discardableResult
+    func beginFreshShareCaptureGateForTesting() -> ShareLaunchGate {
+        let live = shareCaptures
+        shareCaptures = Self.makeShareCaptureGate()
+        return live
+    }
+
+    func restoreShareCaptureGate(_ gate: ShareLaunchGate) {
+        shareCaptures = gate
     }
 }

@@ -254,14 +254,65 @@ struct ShareExtensionTests {
             SharePayload(destination: .newMap, title: "Queued share", content: .text("wait")))
         let url = try #require(ArborURL.captureURL(id: stored.id))
 
+        // The hosted test host already launched and activated, so its gate
+        // is permanently ready. Drive a fresh, pre-restoration gate so the
+        // queue path is exercised whatever ran before this test.
+        let live = AppDelegate.shared.beginFreshShareCaptureGateForTesting()
+        defer { AppDelegate.shared.restoreShareCaptureGate(live) }
+
         AppDelegate.shared.application(NSApp, open: [url])
         #expect(untitledDocuments(named: "Queued share").isEmpty)
         #expect(AppDelegate.shared.shareCaptures.queue.pending == [stored.id])
 
-        AppDelegate.shared.shareCaptures.queue.markReady()
+        // Launch and restoration finish (active or not, the gate opens).
+        AppDelegate.shared.shareCaptures.noteLaunchFinished()
+        AppDelegate.shared.shareCaptures.markRestorationFinished()
         let created = try #require(untitledDocuments(named: "Queued share").last)
         defer { closeWithoutPrompt(created) }
         #expect(created.model.nodes[created.model.roots[0]]?.title.text == "wait")
         #expect(AppDelegate.shared.shareCaptures.queue.pending.isEmpty)
+    }
+
+    /// The queue's contract, independent of any app/launch state: ids
+    /// arriving before `markReady()` are held in order; afterwards they
+    /// apply immediately.
+    @Test func captureQueueHoldsUntilReadyThenAppliesInOrder() {
+        var applied: [String] = []
+        let queue = ShareCaptureQueue { applied.append($0) }
+
+        queue.receive(id: "a")
+        queue.receive(id: "b")
+        #expect(queue.pending == ["a", "b"])
+        #expect(applied.isEmpty)
+
+        queue.markReady()
+        #expect(applied == ["a", "b"])
+        #expect(queue.pending.isEmpty)
+
+        queue.receive(id: "c")
+        #expect(applied == ["a", "b", "c"])
+        #expect(queue.pending.isEmpty)
+    }
+
+    /// The gate's contract: launch alone is not enough while the app is not
+    /// yet active; restoration completes the gate. An app already active at
+    /// launch has nothing to restore, so captures apply immediately.
+    @Test func captureGateWaitsForLaunchAndRestoration() {
+        var applied: [String] = []
+        let inactive = ShareLaunchGate(
+            isAppActive: { false }, apply: { applied.append($0) })
+        inactive.receive(id: "before")
+        inactive.noteLaunchFinished()
+        #expect(applied.isEmpty)
+        #expect(inactive.queue.pending == ["before"])
+        inactive.markRestorationFinished()
+        #expect(applied == ["before"])
+
+        let active = ShareLaunchGate(
+            isAppActive: { true }, apply: { applied.append($0) })
+        active.noteLaunchFinished()
+        active.receive(id: "after")
+        #expect(applied == ["before", "after"])
+        #expect(active.queue.pending.isEmpty)
     }
 }

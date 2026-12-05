@@ -56,8 +56,15 @@ final class ShareLaunchGate {
     private var launchFinished = false
     private var restorationFinished = false
     private var activationObserver: NSObjectProtocol?
+    /// Production reads `NSApp.isActive`; injected so tests can drive the
+    /// "launch finished while already active" branch deterministically.
+    private let isAppActive: @MainActor () -> Bool
 
-    init(apply: @escaping @MainActor (String) -> Void) {
+    init(
+        isAppActive: @escaping @MainActor () -> Bool = { NSApp.isActive },
+        apply: @escaping @MainActor (String) -> Void
+    ) {
+        self.isAppActive = isAppActive
         queue = ShareCaptureQueue(apply: apply)
     }
 
@@ -69,18 +76,24 @@ final class ShareLaunchGate {
     /// Called at the end of `applicationDidFinishLaunching`.
     func noteLaunchFinished() {
         launchFinished = true
-        if NSApp.isActive {
-            restorationFinished = true
+        if isAppActive() {
+            markRestorationFinished()
         } else if activationObserver == nil {
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.restorationFinished = true
-                    self?.flushIfReady()
+                    self?.markRestorationFinished()
                 }
             }
         }
+        flushIfReady()
+    }
+
+    /// AppKit finished restoring the user's windows. Production observes
+    /// this through app activation; tests call it directly.
+    func markRestorationFinished() {
+        restorationFinished = true
         flushIfReady()
     }
 
