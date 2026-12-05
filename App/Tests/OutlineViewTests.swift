@@ -216,6 +216,50 @@ struct OutlineViewTests {
         #expect(displayed == [rootID, "r1", "r2", "l2", "l1"])
     }
 
+    // MARK: toolbar in outline-only mode (SPEC §4.1)
+
+    @Test func toolbarContentItemsWorkOrDisableHonestlyInOutlineMode() throws {
+        let (document, controller) = try Self.makeShownDocument()
+        defer { document.close() }
+        let rootID = try #require(document.model.roots.first)
+        let child = Node(id: "outline-toolbar-child", title: NodeTitle(text: "child"))
+        try document.store.perform(.addChild(parent: rootID, index: nil, node: child))
+
+        let media = try #require(controller.toolbarItem(for: .media))
+        let note = try #require(controller.toolbarItem(for: .note))
+        let connection = try #require(controller.toolbarItem(for: .connection))
+        let focus = try #require(controller.toolbarItem(for: .focus))
+
+        // Map: everything with a selection is available.
+        controller.canvas.setSelection([child.id])
+        #expect(controller.validateToolbarItem(media))
+        #expect(controller.validateToolbarItem(note))
+        #expect(controller.validateToolbarItem(connection), "one node starts connection mode")
+        #expect(controller.validateToolbarItem(focus))
+        #expect(controller.selectionPopoverAnchor(id: child.id)?.view === controller.canvas)
+
+        // ⌘2: the canvas is detached. Media and Note anchor to the row,
+        // Focus is meaningless, and a one-node connection (which needs
+        // a canvas click) disables; two selected nodes still connect.
+        controller.showOutlineViewAction(nil)
+        controller.outlineController.outlineView.expandItem(rootID)
+        #expect(controller.selectionPopoverAnchor(id: child.id)?.view === controller.outlineController.outlineView)
+        #expect(controller.validateToolbarItem(media))
+        #expect(controller.validateToolbarItem(note))
+        #expect(!controller.validateToolbarItem(connection))
+        #expect(!controller.validateToolbarItem(focus))
+
+        controller.canvas.setSelection([rootID, child.id])
+        #expect(controller.validateToolbarItem(connection), "two nodes connect through the model")
+
+        // ⌘1: the canvas is back and the same items work on it.
+        controller.showMapViewAction(nil)
+        controller.canvas.setSelection([child.id])
+        #expect(controller.selectionPopoverAnchor(id: child.id)?.view === controller.canvas)
+        #expect(controller.validateToolbarItem(connection))
+        #expect(controller.validateToolbarItem(focus))
+    }
+
     // MARK: helpers
 
     /// The untitled document with its window shown; the placeholder

@@ -8,7 +8,8 @@ import Testing
 /// positionally (ADR-0009) so pre-v2 files keep their on-screen colors.
 /// v2 → v3, v3 → v4 and v4 → v5 only stamp the version: their schema
 /// additions (`MapModel.ai`; the text/width style fields; the boundary
-/// `fillColor`/`padding` overrides) are all optional.
+/// `fillColor`/`padding` overrides) are all optional. v5 → v6 stamps and
+/// back-fills `Node.sidePinned` for every already-stored side (ADR-0041).
 struct MigrationsTests {
     @Test func v1FixtureMigratesExactlyToTheV2Fixture() throws {
         let v1 = try decodeFixture("map-v1")
@@ -24,8 +25,8 @@ struct MigrationsTests {
         let v3 = try decodeFixture("map-v3")
         // `migrate` always lands on the current version: the chain is
         // v2 → v3 (stamp) → v4 (stamp, ADR-0028) → v5 (stamp,
-        // ADR-0040), so the expected value is the v3 fixture plus the
-        // current stamp.
+        // ADR-0040) → v6 (stamp + pin back-fill, ADR-0041), so the
+        // expected value is the v3 fixture plus the current stamp.
         var expected = v3
         expected.formatVersion = ArborFormat.formatVersion
         #expect(migrated == expected)
@@ -40,8 +41,9 @@ struct MigrationsTests {
         let migrated = try Migrations.migrate(v1, from: 1)
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
         // Compose the steps by hand: the result must be identical.
-        let composed = Migrations.v4ToV5(
-            Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1))))
+        let composed = Migrations.v5ToV6(
+            Migrations.v4ToV5(
+                Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1)))))
         #expect(migrated == composed)
     }
 
@@ -56,13 +58,14 @@ struct MigrationsTests {
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
     }
 
-    @Test func v4FixtureMigratesToV5ByStampingOnly() throws {
-        // v4 → v5 (ADR-0040): `ConnectionStyle.fillColor` and `padding`
-        // are optional, so a v4 boundary keeps its old appearance.
+    @Test func v4FixtureMigratesWithSidePinsBackFilled() throws {
+        // v4 → v5 (ADR-0040) stamps the boundary-style fields; v5 → v6
+        // (ADR-0041) marks an already-stored side as an explicit user
+        // pin. The v4 fixture has no side, so nothing is back-filled.
         let v4 = try decodeFixture("map-v4")
         let migrated = try Migrations.migrate(v4, from: 4)
         var expected = v4
-        expected.formatVersion = 5
+        expected.formatVersion = ArborFormat.formatVersion
         #expect(migrated == expected)
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
         // The v4 boundary keeps its stored style; only the new optional
@@ -72,6 +75,24 @@ struct MigrationsTests {
         #expect(style.width == 2)
         #expect(style.fillColor == nil)
         #expect(style.padding == nil)
+    }
+
+    @Test func v5FixtureMarksStoredSidesAsExplicitPins() throws {
+        // v5 → v6 (F-EDT-11, ADR-0041): a stored side could only be a
+        // user choice before Balance persisted its result, so it becomes
+        // an explicit pin that Balance must respect. Nodes without a
+        // side stay free.
+        let v5 = try decodeFixture("map-v5")
+        #expect(v5.formatVersion == 5)
+        #expect(v5.nodes["branch-a"]?.side == .left)
+        #expect(v5.nodes["branch-a"]?.sidePinned == nil)
+
+        let migrated = try Migrations.migrate(v5, from: 5)
+        #expect(migrated.formatVersion == ArborFormat.formatVersion)
+        #expect(migrated.nodes["branch-a"]?.side == .left, "the side is untouched")
+        #expect(migrated.nodes["branch-a"]?.sidePinned == true, "and becomes an explicit pin")
+        #expect(migrated.nodes["branch-b"]?.sidePinned == nil, "a side-less node stays free")
+        #expect(migrated.nodes["leaf-b"]?.sidePinned == nil)
     }
 
     @Test func migrationIsIdempotent() throws {

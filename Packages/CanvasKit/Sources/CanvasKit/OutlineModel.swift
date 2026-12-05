@@ -14,6 +14,35 @@ public struct OutlineRow: Equatable, Sendable {
     }
 }
 
+/// The outline's display options (F-OUT-5): inline note previews,
+/// image thumbnails, tag pills and the open-tasks-only filter. Pure
+/// data; the host persists them in UserDefaults and rebuilds the row
+/// projection when they change.
+public struct OutlineOptions: Equatable, Sendable, Hashable {
+    /// Show the first ~2 lines of a note under the title.
+    public var showsNotes: Bool
+    /// Show an image thumbnail on the row.
+    public var showsImages: Bool
+    /// Show the node's tag pills.
+    public var showsTags: Bool
+    /// Restrict the outline to open tasks and their ancestors.
+    public var showsOpenTasksOnly: Bool
+
+    public init(
+        showsNotes: Bool = false,
+        showsImages: Bool = true,
+        showsTags: Bool = true,
+        showsOpenTasksOnly: Bool = false
+    ) {
+        self.showsNotes = showsNotes
+        self.showsImages = showsImages
+        self.showsTags = showsTags
+        self.showsOpenTasksOnly = showsOpenTasksOnly
+    }
+
+    public static let `default` = OutlineOptions()
+}
+
 /// Pure, headless model → outline projection (F-OUT, SPEC §5.9): the
 /// row order, the displayed children of every item, and the row list a
 /// fresh rebuild must produce. The `NSOutlineView` datasource calls
@@ -28,19 +57,32 @@ public struct OutlineRow: Equatable, Sendable {
 public enum OutlineModel {
     /// The rows a fresh outline displays for `model`: roots in creation
     /// order, then a depth-first walk where a node's children appear
-    /// iff it is not folded.
-    public static func rows(in model: MapModel, sideOf: (String) -> SidePin?) -> [OutlineRow] {
+    /// iff it is not folded. `options` applies F-OUT-5's open-tasks
+    /// filter — a row whose subtree holds no open task is absent.
+    public static func rows(
+        in model: MapModel, options: OutlineOptions = .default,
+        sideOf: (String) -> SidePin?
+    ) -> [OutlineRow] {
+        let scope = options.showsOpenTasksOnly ? openTaskScope(in: model) : nil
+        return rows(in: model, scope: scope, sideOf: sideOf)
+    }
+
+    /// The projection restricted to a precomputed `scope` (nil = no
+    /// filter) — the host's fast path when it already walked the model.
+    public static func rows(
+        in model: MapModel, scope: Set<String>?, sideOf: (String) -> SidePin?
+    ) -> [OutlineRow] {
         var result: [OutlineRow] = []
 
         func walk(_ id: String, depth: Int) {
             result.append(OutlineRow(id: id, depth: depth))
             guard let node = model.nodes[id], !node.folded else { return }
-            for child in displayedChildren(of: id, in: model, sideOf: sideOf) {
+            for child in displayedChildren(of: id, in: model, scope: scope, sideOf: sideOf) {
                 walk(child, depth: depth + 1)
             }
         }
 
-        for root in model.roots {
+        for root in model.roots where scope?.contains(root) ?? true {
             walk(root, depth: 0)
         }
         return result
@@ -65,16 +107,95 @@ public enum OutlineModel {
     /// order, top→bottom, on either side. Deeper levels are never
     /// permuted — a subtree renders its children in model order.
     public static func displayedChildren(
-        of parent: String?, in model: MapModel, sideOf: (String) -> SidePin?
+        of parent: String?, in model: MapModel, options: OutlineOptions = .default,
+        sideOf: (String) -> SidePin?
     ) -> [String] {
-        guard let parent else { return model.roots }
+        let scope = options.showsOpenTasksOnly ? openTaskScope(in: model) : nil
+        return displayedChildren(of: parent, in: model, scope: scope, sideOf: sideOf)
+    }
+
+    /// The children of `parent` restricted to `scope` (nil = no filter)
+    /// — the datasource's fast path, where the host computes the scope
+    /// once per reload instead of once per item.
+    public static func displayedChildren(
+        of parent: String?, in model: MapModel, scope: Set<String>?,
+        sideOf: (String) -> SidePin?
+    ) -> [String] {
+        guard let parent else {
+            guard let scope else { return model.roots }
+            return model.roots.filter { scope.contains($0) }
+        }
         let children = model.nodes[parent]?.children ?? []
+        let visible = scope.map { allowed in children.filter { allowed.contains($0) } } ?? children
         // Only a root's children (first level) can straddle both sides.
-        guard model.nodes[parent]?.parent == nil else { return children }
-        let right = children.filter { sideOf($0) != .left }
-        guard !right.isEmpty, right.count != children.count else { return children }
-        let left = children.filter { sideOf($0) == .left }
+        guard model.nodes[parent]?.parent == nil else { return visible }
+        let right = visible.filter { sideOf($0) != .left }
+        guard !right.isEmpty, right.count != visible.count else { return visible }
+        let left = visible.filter { sideOf($0) == .left }
         return right + left.reversed()
+    }
+
+    /// The ids F-OUT-5's "Open tasks only" filter keeps: every open
+    /// task (a task node that is not done) plus all of its ancestors.
+    /// One iterative post-order pass, so a 5k-node map stays cheap and
+    /// the walk is cycle-safe on a malformed model.
+    public static func openTaskScope(in model: MapModel) -> Set<String> {
+        var state: [String: UInt8] = [:]
+        var keep: [String: Bool] = [:]
+        var stack: [(id: String, expanded: Bool)] = []
+        for root in model.roots.reversed() {
+            stack.append((root, false))
+        }
+        while let frame = stack.popLast() {
+            guard let node = model.nodes[frame.id] else { continue }
+            if frame.expanded {
+                state[frame.id] = 2
+                var value = node.task.map { !$0.done } ?? false
+                if !value {
+                    value = node.children.contains { keep[$0] == true }
+                }
+                keep[frame.id] = value
+                continue
+            }
+            // 1 = on the stack (a cycle), 2 = done.
+            guard state[frame.id] == nil else { continue }
+            state[frame.id] = 1
+            stack.append((frame.id, true))
+            for child in node.children.reversed() {
+                stack.append((child, false))
+            }
+        }
+        return Set(keep.compactMap { $0.value ? $0.key : nil })
+    }
+
+    /// The row F-OUT-6's type-select jumps to: the first row after
+    /// `currentID` (wrapping) whose title starts with `prefix`, case-
+    /// and diacritic-insensitively. Nil when nothing matches.
+    public static func typeSelectTarget(
+        prefix: String, from currentID: String?, in rows: [OutlineRow],
+        title: (String) -> String
+    ) -> String? {
+        let query = normalized(prefix)
+        guard !query.isEmpty, !rows.isEmpty else { return nil }
+        let start: Int
+        if let currentID, let index = rows.firstIndex(where: { $0.id == currentID }) {
+            start = (index + 1) % rows.count
+        } else {
+            start = 0
+        }
+        for offset in 0..<rows.count {
+            let row = rows[(start + offset) % rows.count]
+            if normalized(title(row.id)).hasPrefix(query) {
+                return row.id
+            }
+        }
+        return nil
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: .current)
     }
 
     /// The row displayed directly above `id` (nil when `id` is the very

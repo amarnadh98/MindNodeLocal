@@ -34,8 +34,12 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         self.controller = controller
         assetStore.onDecoded = { [weak controller] in
             // The decode landed: bump the media revision and re-raster
-            // exactly the image nodes (a cheap full scene rebuild).
+            // exactly the image nodes (a cheap full scene rebuild), and
+            // reload the outline's image rows — otherwise a thumbnail
+            // decoded for the first open never replaces the placeholder
+            // in the outline (F-CNT-2/F-OUT-5).
             controller?.refreshMediaRevision()
+            controller?.outlineController.refreshMedia()
         }
         let canvas = controller.canvas
         canvas.registerFileDrop()
@@ -103,6 +107,8 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
             controller.canvas.highlight =
                 (self.filter != nil && !filterHides) ? .filter(self.filter!) : nil
             controller.updateScene(preserveCamera: true)
+            // SPEC §4.1: the status strip names the active filter.
+            controller.refreshStatusBar()
         }
     }
 
@@ -110,11 +116,12 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
 
     func presentMediaPicker() {
         guard let controller, !controller.canvas.selection.isEmpty,
-            let id = controller.canvas.selection.sorted().first
+            let id = controller.canvas.selection.sorted().first,
+            let anchor = controller.selectionPopoverAnchor(id: id)
         else { return }
         picker.present(
-            anchor: controller.canvas.viewRect(of: id) ?? controller.canvas.bounds,
-            of: controller.canvas,
+            anchor: anchor.rect,
+            of: anchor.view,
             tags: controller.contentStore?.model.tags ?? [],
             onPickImage: { [weak self] in
                 self?.pickImageFile()

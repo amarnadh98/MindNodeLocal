@@ -1,6 +1,7 @@
 import AppKit
 import CanvasKit
 import MapCore
+import MapRender
 
 /// The ⏎/⌫/⇥/⎋/⌘↑/⌘↓-owning outline view (F-OUT-3). Claims the
 /// structural keys via `performKeyEquivalent` so the menu's canvas
@@ -20,6 +21,7 @@ final class OutlineView: NSOutlineView {
     override func keyDown(with event: NSEvent) {
         if host?.performArrowNavigation(with: event) == true { return }
         if host?.performStructuralKey(with: event) == true { return }
+        if host?.performTypeSelect(with: event) == true { return }
         super.keyDown(with: event)
     }
 }
@@ -49,6 +51,78 @@ final class OutlineViewController: NSViewController {
     /// Row selection changed by outline interaction (not programmatic
     /// sync); the window controller mirrors it onto the canvas.
     var onSelectionChange: ((Set<String>) -> Void)?
+    /// The document's image-thumbnail lookup (the shared media store).
+    var thumbnailProvider: ((String) -> CGImage?)?
+    /// The clock the due chips read (injected for deterministic tests).
+    var nowProvider: (() -> Date)?
+
+    /// The persisted display options (F-OUT-5), re-read on every reload
+    /// so the menu's toggle can never leave two views disagreeing.
+    var options: OutlineOptions = OutlinePreferences.options
+
+    /// The live open-tasks scope (nil = filter off), computed once per
+    /// reload for the datasource's fast path.
+    var openTaskScope: Set<String>?
+    /// Decoration values for the displayed rows (the shared canvas
+    /// value), rebuilt per reload.
+    var decorationsByID: [String: NodeDecorations] = [:]
+    /// The current row projection (type-select and depths read it).
+    var displayedRows: [OutlineRow] = []
+    /// Per-row height memo keyed by the row's node id; each entry holds
+    /// the full height signature, so an unchanged row hits the cache
+    /// across reloads and a changed one is re-measured once. There is no
+    /// single "current width" to compare against — the content width
+    /// varies by depth — so the width lives IN the signature.
+    var heightCache: [String: HeightEntry] = [:]
+    /// The previous projection + node contents, for the incremental
+    /// reload (only changed rows are reloaded when the tree is stable).
+    var previousRows: [OutlineRow] = []
+    var previousContent: [String: Node] = [:]
+    var previousOptions: OutlineOptions?
+
+    /// The per-row heights were last measured against this width; a
+    /// change invalidates them (F-OUT-5 re-wrap). Nil until the view
+    /// has a real width (first show).
+    var lastMeasuredWidth: CGFloat?
+    /// Width observers were installed once (`loadView`).
+    var observesOutlineWidth = false
+    /// A recalculation is already queued for this runloop turn.
+    var isHeightRecalculationScheduled = false
+
+    /// Nodes a just-performed insert created. The open-tasks filter
+    /// keeps them visible even when they are not open tasks, until the
+    /// filter is toggled or an unrelated reload happens (ADR-0047).
+    var filterAllowance: Set<String> = []
+    /// The reload caused by the insert itself must not expire the
+    /// allowance (the drop would vanish in the same breath).
+    var allowanceAwaitingInsertReload = false
+
+    /// Type-select state (F-OUT-6): the letters typed since the last
+    /// pause and when the last one arrived.
+    var typeSelectBuffer = ""
+    var lastTypeSelectTime: TimeInterval = 0
+    static let typeSelectWindow: TimeInterval = 0.8
+
+    /// One row's height memo — the signature covers every input that
+    /// can change the wrapped height (the title, the note preview, the
+    /// fixed image block, the task mark's leading width, the due chip's
+    /// measured width, the tags/indicators, the display options and the
+    /// row's content width, which already encodes its depth).
+    struct HeightEntry {
+        let signature: HeightSignature
+        let height: CGFloat
+    }
+
+    struct HeightSignature: Hashable {
+        let title: NodeTitle
+        let note: String?
+        let hasImage: Bool
+        let taskMark: TaskMark?
+        let due: DueDateBadge?
+        let tags: [TagPill]
+        let options: OutlineOptions
+        let width: CGFloat
+    }
 
     /// The open in-cell editing session's row, if any (F-OUT-3).
     /// Internal setter: the session logic lives in
@@ -61,12 +135,12 @@ final class OutlineViewController: NSViewController {
 
     /// True while a reload mirrors model state onto the view, so the
     /// view's own change notifications never emit commands (loops).
-    private var isSyncingViewToModel = false
+    var isSyncingViewToModel = false
 
     /// First-level sides from the live scene; see `sideOf(_:)`.
     private var sceneSides: [String: SidePin] = [:]
     /// Cached row depths (for the indent guides), rebuilt per reload.
-    private var rowDepths: [String: Int] = [:]
+    var rowDepths: [String: Int] = [:]
 
     var store: MapStore? { documentProvider?()?.store }
     var model: MapModel? { store?.model }
@@ -99,6 +173,8 @@ final class OutlineViewController: NSViewController {
         outlineView.outlineTableColumn = column
         outlineView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outlineView.rowHeight = Self.rowHeight
+        outlineView.rowSizeStyle = .custom
+        outlineView.usesAutomaticRowHeights = false
         outlineView.usesAlternatingRowBackgroundColors = true
         outlineView.indentationPerLevel = Self.indentPerLevel
         outlineView.selectionHighlightStyle = .regular
@@ -112,6 +188,15 @@ final class OutlineViewController: NSViewController {
         scroll.drawsBackground = true
         scroll.borderType = .noBorder
         view = scroll
+        installWidthObservers()
+    }
+
+    /// The first show reaches its real width here: heights measured
+    /// while the view was zero-wide were deferred, so measure them now
+    /// (and re-wrap after any pane resize, see +Layout).
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        scheduleRowHeightRecalculation()
     }
 
     // MARK: sides (F-OUT-2: the map's actual visual order)
@@ -125,75 +210,12 @@ final class OutlineViewController: NSViewController {
         return model?.nodes[id]?.side ?? .right
     }
 
-    private func refreshSceneSides() {
+    func refreshSceneSides() {
         var sides: [String: SidePin] = [:]
         for branch in sceneProvider?()?.branches ?? [] {
             sides[branch.childID] = branch.direction == .left ? .left : .right
         }
         sceneSides = sides
-    }
-
-    // MARK: reload (the store changed, or the pane is about to show)
-
-    /// Rebuilds rows from the store's model, mirroring fold state,
-    /// repairing the selection and re-embedding an open editing
-    /// session's editor.
-    func reloadPreservingSelection() {
-        loadViewIfNeeded()
-        guard let model else { return }
-        refreshSceneSides()
-        rowDepths = {
-            var depths: [String: Int] = [:]
-            for row in OutlineModel.rows(in: model, sideOf: sideOf) {
-                depths[row.id] = row.depth
-            }
-            return depths
-        }()
-        let selected = selectedRowIDs()
-        let editingID = editingRowID
-        let draft = editingDraft
-        let caret = editingTextView?.selectedRange()
-
-        isSyncingViewToModel = true
-        outlineView.reloadData()
-        syncExpansion(with: model)
-        isSyncingViewToModel = false
-
-        selectRows(ids: selected.filter { model.nodes[$0] != nil })
-        // An open session survives external changes (undo while
-        // editing, canvas edits) when its row does; otherwise the draft
-        // is dropped — committing into a deleted row is a no-op.
-        if let editingID, model.nodes[editingID] != nil {
-            embedEditor(rowID: editingID, title: draft ?? model.nodes[editingID]!.title, caret: caret)
-        } else {
-            teardownEditor()
-        }
-    }
-
-    /// Expands/collapses every item to mirror `node.folded`.
-    private func syncExpansion(with model: MapModel) {
-        func visit(_ id: String) {
-            guard let node = model.nodes[id], !node.children.isEmpty else { return }
-            let expanded = !node.folded
-            if expanded != outlineView.isItemExpanded(id) {
-                if expanded {
-                    outlineView.expandItem(id)
-                } else {
-                    outlineView.collapseItem(id)
-                }
-            }
-            guard expanded else { return }
-            for child in OutlineModel.displayedChildren(of: id, in: model, sideOf: sideOf) {
-                visit(child)
-            }
-        }
-        for root in model.roots { visit(root) }
-    }
-
-    /// Depth of `id` in the displayed outline (0 = root section), from
-    /// the cached projection; the row views' indent guides read it.
-    func depth(of id: String) -> Int {
-        rowDepths[id] ?? 0
     }
 
     // MARK: selection (F-OUT-1: synced both ways)
@@ -206,6 +228,21 @@ final class OutlineViewController: NSViewController {
             }
         }
         return result
+    }
+
+    /// The row's rect in the outline view — the map's `viewRect(of:)`
+    /// equivalent, so content popovers (Media, Note) can anchor to the
+    /// selected row while the canvas is not in the window (⌘2).
+    func viewRect(of id: String) -> NSRect? {
+        let row = outlineView.row(forItem: id)
+        guard row >= 0 else { return nil }
+        outlineView.scrollRowToVisible(row)
+        guard let rowView = outlineView.rowView(atRow: row, makeIfNecessary: true) else {
+            return nil
+        }
+        let rect = outlineView.convert(rowView.bounds, from: rowView)
+        return NSRect(
+            x: rect.minX, y: rect.minY, width: max(rect.width, 40), height: rect.height)
     }
 
     func selectRows(ids: Set<String>) {
@@ -244,6 +281,11 @@ final class OutlineViewController: NSViewController {
     /// split: the fresh row).
     func perform(_ action: OutlineAction?, then followUp: ((OutlineAction) -> Void)? = nil) {
         guard let action, let store else { return }
+        // Recorded BEFORE the command: the store applies synchronously
+        // and its change notification reloads this outline, so the
+        // allowance must already hold the node ids that reload projects
+        // (F-OUT-5, ADR-0047 → "recently inserted").
+        allowInsertedNodes(from: action.command)
         do {
             try store.perform(action.command)
         } catch {
@@ -331,89 +373,6 @@ final class OutlineViewController: NSViewController {
     func primarySelectedRowID() -> String? {
         guard let row = outlineView.selectedRowIndexes.first else { return nil }
         return outlineView.item(atRow: row) as? String
-    }
-
-    // MARK: structural key routing (F-OUT-3) — reached from OutlineView
-
-    /// The keys the menu must not steal while a row is selected.
-    func performStructuralKey(with event: NSEvent) -> Bool {
-        guard !isEditing,
-            let key = event.charactersIgnoringModifiers, key.count == 1
-        else { return false }
-        let flags = event.modifierFlags
-        let hasCommand = flags.contains(.command)
-        let hasOption = flags.contains(.option)
-        let hasShift = flags.contains(.shift)
-        switch (key, hasCommand, hasOption, hasShift) {
-        case ("\r", false, false, false):
-            newRowBelowSelection()
-            return true
-        case ("\t", false, false, false):
-            indentSelection()
-            return true
-        case ("\t", false, false, true):
-            outdentSelection()
-            return true
-        case ("\u{7f}", false, false, _):
-            mergeSelection()
-            return true
-        case ("\u{1b}", false, false, false):
-            beginEditingSelection()
-            return true
-        case ("\u{f700}", true, false, _):
-            moveSelection(downward: false)
-            return true
-        case ("\u{f701}", true, false, _):
-            moveSelection(downward: true)
-            return true
-        case ("\u{f702}", true, true, _):
-            foldSelection(folded: true)
-            return true
-        case ("\u{f703}", true, true, _):
-            foldSelection(folded: false)
-            return true
-        case ("\u{f705}", false, false, _):
-            beginEditingSelection()
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Plain ←/→ in row-selection mode: ← folds (or climbs to the
-    /// parent on a leaf/expanded row), → unfolds (or dives into the
-    /// first child). KeyDown-only, like the canvas's arrow moves.
-    func performArrowNavigation(with event: NSEvent) -> Bool {
-        guard !isEditing,
-            let key = event.charactersIgnoringModifiers, key.count == 1
-        else { return false }
-        let flags = event.modifierFlags
-        guard !flags.contains(.command), !flags.contains(.option) else { return false }
-        guard let model, let id = primarySelectedRowID(), let node = model.nodes[id] else { return false }
-        switch key {
-        case "\u{f702}":
-            if !node.children.isEmpty, !node.folded, outlineView.isItemExpanded(id) {
-                perform(OutlineCommands.foldCommand(id: id, folded: true, in: model))
-            } else if let parent = node.parent {
-                selectRows(ids: [parent])
-            }
-            return true
-        case "\u{f703}":
-            if !node.children.isEmpty {
-                if node.folded {
-                    perform(OutlineCommands.foldCommand(id: id, folded: false, in: model))
-                } else if let first = displayedChildren(of: id, in: model).first {
-                    selectRows(ids: [first])
-                }
-            }
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func displayedChildren(of id: String, in model: MapModel) -> [String] {
-        OutlineModel.displayedChildren(of: id, in: model, sideOf: sideOf)
     }
 
     // MARK: forwarded view notifications (OutlineDataSource is the

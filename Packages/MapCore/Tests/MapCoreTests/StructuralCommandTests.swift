@@ -68,20 +68,51 @@ struct StructuralCommandTests {
         #expect(model.nodes["root"]?.children == ["a", "b", "c", "d"])
     }
 
-    @Test func balanceRespectsPinnedSides() throws {
+    @Test func balanceRespectsExplicitUserPins() throws {
         var model = balanceModel()
-        model.nodes["b"]?.side = .right
+        // The user pinned c to the left (Pin Side). Its extent counts
+        // toward that side and Balance may not move it.
+        model.nodes["c"]?.side = .left
+        model.nodes["c"]?.sidePinned = true
         try MapCommand.balanceRoots(roots: ["root"]).apply(to: &model)
 
-        #expect(model.nodes["b"]?.side == .right, "a pinned child keeps its side")
-        #expect(model.nodes["a"]?.side == .left)
-        #expect(model.nodes["c"]?.side == .right)
+        #expect(model.nodes["c"]?.side == .left, "an explicit pin keeps its side")
+        #expect(model.nodes["c"]?.sidePinned == true, "and keeps the pin")
+        // a=3, b=1, c=2(pinned left), d=1: right starts empty, so a goes
+        // right; b joins the lighter left; d joins left on the tie.
+        #expect(model.nodes["a"]?.side == .right)
+        #expect(model.nodes["b"]?.side == .left)
         #expect(model.nodes["d"]?.side == .left)
+        #expect(model.nodes["a"]?.sidePinned == nil, "a balance assignment is not a pin")
     }
 
-    @Test func balanceInverseRestoresEverySideExactly() throws {
+    @Test func balanceIsRepeatableAfterANewBranchAndKeepsPins() throws {
+        var model = balanceModel()
+        model.nodes["a"]?.side = .right
+        model.nodes["a"]?.sidePinned = true
+        let first = try #require(MapCommand.balanceMap(in: model))
+        try first.apply(to: &model)
+        // Every free child now has a balance-assigned side, so the same
+        // partition is a no-op and Balance honestly disables.
+        #expect(!MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) == nil)
+
+        // A new branch is free, so Balance becomes available again and
+        // only the new branch (plus other free children) may move.
+        add(&model, id: "e", parent: "root", title: "e")
+        #expect(MapCommand.canBalance(in: model))
+        let second = try #require(MapCommand.balanceMap(in: model))
+        try second.apply(to: &model)
+        #expect(model.nodes["e"]?.side != nil)
+        #expect(model.nodes["a"]?.side == .right)
+        #expect(model.nodes["a"]?.sidePinned == true)
+    }
+
+    @Test func balanceInverseRestoresEverySideAndPinExactly() throws {
         var model = balanceModel()
         model.nodes["c"]?.side = .left
+        model.nodes["c"]?.sidePinned = true
+        model.nodes["d"]?.side = .right
         let command = MapCommand.balanceRoots(roots: ["root"])
         let inverse = try command.inverse(in: model)
         try command.apply(to: &model)
@@ -90,7 +121,9 @@ struct StructuralCommandTests {
         #expect(model.nodes["a"]?.side == nil)
         #expect(model.nodes["b"]?.side == nil)
         #expect(model.nodes["c"]?.side == .left)
-        #expect(model.nodes["d"]?.side == nil)
+        #expect(model.nodes["c"]?.sidePinned == true)
+        #expect(model.nodes["d"]?.side == .right)
+        #expect(model.nodes["d"]?.sidePinned == nil)
     }
 
     @Test func balanceBuilderOnlyReturnsACommandWhenSomethingWouldMove() throws {
@@ -99,7 +132,22 @@ struct StructuralCommandTests {
         try MapCommand.balanceRoots(roots: ["root"]).apply(to: &model)
         #expect(
             MapCommand.balanceMap(in: model) == nil,
-            "with every child pinned, Balance would register an empty undo step")
+            "an identical partition must not register an empty undo step")
+        #expect(!MapCommand.canBalance(in: model))
+    }
+
+    @Test func balanceNeedsARootWithTwoChildren() throws {
+        var model = MapModel.emptyDocument(docID: "single")
+        add(&model, id: "root", parent: nil, title: "root")
+        model.roots = ["root"]
+        add(&model, id: "only", parent: "root", title: "only")
+
+        #expect(!MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) == nil)
+
+        add(&model, id: "second", parent: "root", title: "second")
+        #expect(MapCommand.canBalance(in: model))
+        #expect(MapCommand.balanceMap(in: model) != nil)
     }
 
     // MARK: Sort Children

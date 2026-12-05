@@ -668,10 +668,30 @@ extension FocusFindCoordinator {
         let replaceHeight: CGFloat = isReplaceVisible ? FindBarView.replaceRowHeight : 0
         let barHeight = FindBarView.findRowHeight + replaceHeight
         let width = container.bounds.width
+        // SPEC §4.1: the status strip owns the very bottom edge; a
+        // bottom-docked bar (the flipped canvas) sits directly above it.
+        // Unflipped containers dock the bar at the top, where the strip
+        // cannot reach, so no inset is needed there.
+        let inset = container.isFlipped ? (controller?.statusBarBottomInset ?? 0) : 0
         bar.frame = NSRect(
-            x: 0, y: container.bounds.height - barHeight, width: width, height: barHeight)
+            x: 0, y: container.bounds.height - barHeight - inset, width: width,
+            height: barHeight)
         bar.autoresizingMask = [.width, .minYMargin]
         bar.needsLayout = true
+    }
+
+    /// Test seam: the find bar's current frame (nil while closed).
+    var findBarFrame: NSRect? { findBar?.frame }
+
+    /// Test seam: the open bar itself, so a test can prove z-order and
+    /// hit-testability against the status strip.
+    var findBarForTesting: NSView? { findBar }
+
+    /// The status strip appeared, disappeared or moved: re-dock the open
+    /// find bar above it.
+    func layoutForChromeChange() {
+        guard isFindBarVisible else { return }
+        positionFindBar()
     }
 
     private func positionZenTimerOverlay() {

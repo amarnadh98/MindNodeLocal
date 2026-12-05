@@ -389,6 +389,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     item(
                         "Side by Side",
                         #selector(DocumentWindowController.showSideBySideViewAction(_:)), "3"),
+                    // F-OUT-5: inline notes/images/tags and the
+                    // open-tasks-only filter, persisted per user.
+                    outlineOptionsMenuItem(),
                     .separator(),
                     item("Zoom In", #selector(CanvasView.zoomInAction(_:)), "+"),
                     item("Zoom In", #selector(CanvasView.zoomInAction(_:)), "=", hidden: true),
@@ -414,6 +417,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // split item like the inspector (⌥⌘N, no collision;
                     // visibility persisted).
                     notesSidebarMenuItem(),
+                    // SPEC §4.1: the status strip under the canvas.
+                    statusBarMenuItem(),
                     // F-FOC (SPEC §6.1 View + Find): Focus dims and
                     // fits the selected branch; Zen clears the stage;
                     // Quick Open / the command palette fuzzy-jump. Quick
@@ -484,6 +489,14 @@ extension AppDelegate {
             "n", modifiers: [.command, .option])
     }
 
+    /// SPEC §4.1: View ▸ Show Status Bar. No key equivalent — the
+    /// toggle is macro-free and cannot collide with the §6.1 map.
+    private func statusBarMenuItem() -> NSMenuItem {
+        item(
+            "Show Status Bar",
+            #selector(DocumentWindowController.toggleStatusBarAction(_:)), "")
+    }
+
     /// M2 (F-STY-1/3/8, SPEC §6.1): the Format ▸ Style section — every
     /// node shape (the item's tag is its `NodeShape.allCases` index),
     /// Reset to Theme and Recolor Branches. All three validate by
@@ -536,6 +549,35 @@ extension AppDelegate {
             item("Page Setup…", #selector(NSDocument.runPageLayout(_:)), ""),
             .separator(),
         ]
+    }
+
+    /// F-OUT-5: the outline's display options. The item tags are the
+    /// `OutlinePreferences.Option` raw values; validation puts the
+    /// checkmark on each persisted state.
+    private func outlineOptionsMenuItem() -> NSMenuItem {
+        let submenu = NSMenu(title: "Outline Options")
+        submenu.addItem(
+            item(
+                "Show Notes", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.notes.rawValue))
+        submenu.addItem(
+            item(
+                "Show Images", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.images.rawValue))
+        submenu.addItem(
+            item(
+                "Show Tags", #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.tags.rawValue))
+        submenu.addItem(.separator())
+        submenu.addItem(
+            item(
+                "Open Tasks Only",
+                #selector(DocumentWindowController.toggleOutlineOptionAction(_:)), "",
+                tag: OutlinePreferences.Option.openTasksOnly.rawValue))
+        let menuItem = NSMenuItem()
+        menuItem.title = "Outline Options"
+        menuItem.submenu = submenu
+        return menuItem
     }
 
     /// F-EDT-11's Sort Children submenu: the canonical ⌃⌥⌘A is on
@@ -867,6 +909,9 @@ extension AppDelegate {
     /// endpoint) and F-INT-2 (indexing each map for Spotlight as it is
     /// saved).
     func runLaunchTasks() {
+        // The status bar's key moved under the `arbor.` prefix; carry a
+        // stored 1.0 preference forward before any window reads it.
+        AppSettings.migrateLegacyKeys()
         ThemeCatalog.migrateDefaultThemeToStudio()
         // ADR-0037: the v1 clear is one-shot and "paper" reappeared
         // after its flag was set; clear the stale default once more.

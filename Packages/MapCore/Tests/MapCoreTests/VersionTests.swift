@@ -2,6 +2,6 @@ import Testing
 
 @testable import MapCore
 
-@Test func formatVersionIsFive() {
-    #expect(ArborFormat.formatVersion == 5)
+@Test func formatVersionIsSix() {
+    #expect(ArborFormat.formatVersion == 6)
 }

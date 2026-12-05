@@ -52,12 +52,13 @@ struct MinimapToolbarTests {
         #expect(toolbar.autosavesConfiguration)
         #expect(toolbar.delegate != nil)
 
-        // §4.1 order: editing left, zoom + minimap right of the space.
+        // §4.1 order: view switcher + editing + content group left,
+        // Present/More/Search/sidebar toggles + zoom + minimap right.
         let expected = DocumentWindowController.defaultToolbarItemOrder
         #expect(controller.toolbarDefaultItemIdentifiers(toolbar) == expected)
         #expect(
             controller.toolbarAllowedItemIdentifiers(toolbar)
-                == [.flexibleSpace] + expected.filter { $0 != .flexibleSpace })
+                == [.flexibleSpace] + DocumentWindowController.allToolbarItemIdentifiers)
 
         let installed = Set(toolbar.items.map(\.itemIdentifier))
         for identifier in expected {
@@ -65,10 +66,73 @@ struct MinimapToolbarTests {
         }
     }
 
+    @Test func toolbarCompletesSpec41AndValidatesBySelection() throws {
+        let (document, controller) = try makeShownDocument()
+        defer { document.close() }
+        let rootID = try #require(document.model.roots.first)
+        let childID = try #require(document.model.nodes[rootID]?.children.first)
+
+        // The §4.1 items are all real toolbar items, not just menu
+        // actions: view switcher, media, task, note, connection, focus,
+        // More, search and the two sidebar toggles.
+        let expected: [NSToolbarItem.Identifier] = [
+            .viewSwitcher, .media, .task, .note, .connection, .focus, .more, .search,
+            .inspector, .notesSidebar,
+        ]
+        var items: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
+        for identifier in expected {
+            items[identifier] = try #require(
+                controller.toolbarItem(for: identifier),
+                "missing toolbar item \(identifier.rawValue)")
+        }
+
+        // The More pull-down routes to the four §4.1 overflow actions.
+        let more = try #require(items[.more] as? NSMenuToolbarItem)
+        let moreTitles = more.menu.items.map(\.title)
+        for title in ["Study", "Boundary", "Summary", "Export…"] {
+            #expect(moreTitles.contains(title), "More is missing \(title)")
+        }
+
+        // Selection-sensitive items disable with nothing selected and
+        // come back with a selection; the window-level toggles and the
+        // view switcher never need one.
+        controller.canvas.setSelection([])
+        #expect(!controller.validateToolbarItem(try #require(items[.media])))
+        #expect(!controller.validateToolbarItem(try #require(items[.task])))
+        #expect(!controller.validateToolbarItem(try #require(items[.note])))
+        #expect(!controller.validateToolbarItem(try #require(items[.connection])))
+        #expect(controller.validateToolbarItem(try #require(items[.viewSwitcher])))
+        #expect(controller.validateToolbarItem(try #require(items[.focus])))
+        #expect(controller.validateToolbarItem(try #require(items[.search])))
+        #expect(controller.validateToolbarItem(try #require(items[.more])))
+        #expect(controller.validateToolbarItem(try #require(items[.inspector])))
+        #expect(controller.validateToolbarItem(try #require(items[.notesSidebar])))
+
+        controller.canvas.setSelection([rootID])
+        #expect(controller.validateToolbarItem(try #require(items[.media])))
+        #expect(controller.validateToolbarItem(try #require(items[.task])))
+        #expect(controller.validateToolbarItem(try #require(items[.note])))
+        #expect(controller.validateToolbarItem(try #require(items[.connection])))
+        controller.canvas.setSelection([rootID, childID])
+        #expect(controller.validateToolbarItem(try #require(items[.connection])))
+
+        // The switcher's face follows the active view mode. (Use the
+        // installed item — validation syncs the item in the toolbar.)
+        let toolbar = try #require(controller.window?.toolbar)
+        let installedSwitcher = try #require(
+            toolbar.items.first { $0.itemIdentifier == .viewSwitcher })
+        let switcher = try #require(installedSwitcher.view as? NSSegmentedControl)
+        controller.showOutlineViewAction(nil)
+        _ = controller.validateToolbarItem(installedSwitcher)
+        #expect(switcher.selectedSegment == 1)
+        controller.showMapViewAction(nil)
+        _ = controller.validateToolbarItem(installedSwitcher)
+        #expect(switcher.selectedSegment == 0)
+    }
+
     @Test func toolbarValidationDisablesEditingItemsWithoutSelection() throws {
         let (document, controller) = try makeShownDocument()
         defer { document.close() }
-
         func item(_ identifier: NSToolbarItem.Identifier) throws -> NSToolbarItem {
             try #require(controller.toolbarItem(for: identifier))
         }

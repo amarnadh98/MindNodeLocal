@@ -280,6 +280,13 @@ public struct Node: Codable, Sendable, Hashable {
     public var note: String?
     public var structure: String?
     public var side: SidePin?
+    /// True only when the user explicitly chose the node's side (Pin
+    /// Side, F-EDT-11); Balance Map must leave such a node where it is
+    /// (SPEC §9, "while respecting pinned sides"). A side that Balance
+    /// assigned is stored with this flag `nil`, so a later Balance may
+    /// re-partition it. Optional, so pre-v6 files decode unchanged
+    /// (`nil` = not an explicit pin).
+    public var sidePinned: Bool?
     public var offset: ModelOffset?
     public var folded: Bool
     public var width: NodeWidth?
@@ -313,6 +320,7 @@ public struct Node: Codable, Sendable, Hashable {
         note: String? = nil,
         structure: String? = nil,
         side: SidePin? = nil,
+        sidePinned: Bool? = nil,
         offset: ModelOffset? = nil,
         folded: Bool = false,
         width: NodeWidth? = nil,
@@ -341,6 +349,7 @@ public struct Node: Codable, Sendable, Hashable {
         self.note = note
         self.structure = structure
         self.side = side
+        self.sidePinned = sidePinned
         self.offset = offset
         self.folded = folded
         self.width = width

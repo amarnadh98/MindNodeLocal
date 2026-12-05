@@ -103,10 +103,16 @@ public indirect enum MapCommand: Sendable, Equatable {
     case group(name: String, commands: [MapCommand])
     /// Sets the document's pinned side of a root child (F-LAY-1).
     case setSide(id: String, side: SidePin?)
+    /// Sets an explicit user pin (F-EDT-11 Pin Side): the side plus the
+    /// `sidePinned` flag together, so Balance Map leaves the node alone
+    /// (SPEC §9). `side == nil` is Automatic and clears the flag. The
+    /// exact inverse restores both.
+    case setSidePin(id: String, side: SidePin?, pinned: Bool)
     /// Repartitions each listed root's children between the two sides by
-    /// subtree extent (F-EDT-11, SPEC §9): pinned children keep their
-    /// side, free children join the lighter side in document order. The
-    /// exact inverse restores every child's pre-state `side`.
+    /// subtree extent (F-EDT-11, SPEC §9): user-pinned children keep
+    /// their side, free children join the lighter side in document
+    /// order. The exact inverse restores every child's pre-state side
+    /// and pin flag.
     case balanceRoots(roots: [String])
     /// Replaces `parent`'s child order with `order` — F-EDT-11's Sort
     /// Children (alphabetical / task state / tag; the key only picks the
@@ -272,7 +278,7 @@ public indirect enum MapCommand: Sendable, Equatable {
         case .moveNode, .reorderSibling, .promote, .demote, .detach: "Move Node"
         case .insertSubtrees: "Duplicate Node"
         case .group(let name, _): name
-        case .setSide: "Pin Side"
+        case .setSide, .setSidePin: "Pin Side"
         case .balanceRoots: "Balance Map"
         case .sortChildren: "Sort Children"
         case .resetOffsets: "Reset Position"
@@ -413,15 +419,74 @@ public indirect enum MapCommand: Sendable, Equatable {
         return .recolorBranches(assignments: assignments)
     }
 
-    /// Builds F-EDT-11's Balance Map action for every root that still
-    /// has an unpinned child. Returns nil when every root child is
-    /// already pinned (the action would change nothing, so it must not
-    /// register an empty undo step).
+    /// Builds F-EDT-11's Balance Map action for every root where a
+    /// re-partition would move at least one non-user-pinned child.
+    /// §9's partition runs over the free children only: a child the user
+    /// pinned with Pin Side keeps its side (and its pin flag), while a
+    /// child that an earlier Balance placed has `sidePinned == nil` and
+    /// is free to move again. Returns nil when nothing would change, so
+    /// a no-op never registers an empty undo step and the menu item
+    /// disables honestly.
     public static func balanceMap(in model: MapModel) -> MapCommand? {
+        var extents: [String: Int] = [:]
         let roots = model.roots.filter { rootID in
-            (model.nodes[rootID]?.children ?? []).contains { model.nodes[$0]?.side == nil }
+            let children = model.nodes[rootID]?.children ?? []
+            guard children.count >= 2 else { return false }
+            let partition = balancedSides(
+                childIDs: children, in: model, memo: &extents)
+            return freeChildIDs(children, in: model).contains {
+                model.nodes[$0]?.side != partition[$0]
+            }
         }
         return roots.isEmpty ? nil : .balanceRoots(roots: roots)
+    }
+
+    /// Whether Balance would change anything (F-EDT-11): a root with at
+    /// least two children and a free child that is not already on the
+    /// side the partition assigns. A no-op pass is reported as
+    /// unavailable rather than registering an empty undo step.
+    public static func canBalance(in model: MapModel) -> Bool {
+        balanceMap(in: model) != nil
+    }
+
+    /// The root children Balance may move: everyone except an explicit
+    /// user pin (`sidePinned == true`).
+    static func freeChildIDs(_ childIDs: [String], in model: MapModel) -> [String] {
+        childIDs.filter { model.nodes[$0]?.sidePinned != true }
+    }
+
+    /// §9's greedy partition for one root: explicit user pins start on
+    /// their side and contribute their subtree extent to that side's
+    /// running total; the free children then join the lighter side in
+    /// document order (left on a tie). Balance-assigned sides are not
+    /// pins, so a second run after new branches re-partitions them.
+    static func balancedSides(
+        childIDs: [String], in model: MapModel, memo: inout [String: Int]
+    ) -> [String: SidePin] {
+        var leftTotal = 0
+        var rightTotal = 0
+        var result: [String: SidePin] = [:]
+        for childID in childIDs where model.nodes[childID]?.sidePinned == true {
+            guard let side = model.nodes[childID]?.side else { continue }
+            result[childID] = side
+            let extent = subtreeRowExtent(childID, in: model, memo: &memo)
+            if side == .left {
+                leftTotal += extent
+            } else {
+                rightTotal += extent
+            }
+        }
+        for childID in freeChildIDs(childIDs, in: model) {
+            let extent = subtreeRowExtent(childID, in: model, memo: &memo)
+            if leftTotal <= rightTotal {
+                result[childID] = .left
+                leftTotal += extent
+            } else {
+                result[childID] = .right
+                rightTotal += extent
+            }
+        }
+        return result
     }
 
     /// Builds one F-EDT-11 Sort Children command for `parent`. Returns
@@ -450,18 +515,24 @@ public indirect enum MapCommand: Sendable, Equatable {
     }
 
     /// Builds one F-EDT-11 Pin Side action over the root children in
-    /// `ids` whose side differs from `side` (`nil` = automatic). Returns
-    /// nil when no selected node is a root child or nothing changes.
+    /// `ids` whose side (or pin state) differs from `side` (`nil` =
+    /// automatic). Pinning records an explicit user pin that Balance Map
+    /// respects; Automatic clears it. Returns nil when no selected node
+    /// is a root child or nothing changes.
     public static func pinSide(
         ids: [String], side: SidePin?, in model: MapModel
     ) -> MapCommand? {
         var seen = Set<String>()
+        let pinned = side != nil
         let targets = ids.filter { id in
             guard seen.insert(id).inserted, isRootChild(id, in: model) else { return false }
             return model.nodes[id]?.side != side
+                || (model.nodes[id]?.sidePinned == true) != pinned
         }
         guard !targets.isEmpty else { return nil }
-        return .group(name: "Pin Side", commands: targets.map { .setSide(id: $0, side: side) })
+        return .group(
+            name: "Pin Side",
+            commands: targets.map { .setSidePin(id: $0, side: side, pinned: pinned) })
     }
 
     /// True when `id` is a direct child of a root — the nodes a pinned

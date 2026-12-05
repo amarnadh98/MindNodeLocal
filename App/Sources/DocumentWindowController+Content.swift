@@ -33,6 +33,28 @@ extension DocumentWindowController {
         }
     }
 
+    // MARK: anchor
+
+    /// Where a node-anchored content popover opens: the node's rect on
+    /// the canvas when the canvas is in the window, otherwise the
+    /// selected outline row (⌘2, when the canvas is detached). Keeps
+    /// Media and Note working from either view instead of anchoring to
+    /// a canvas that isn't on screen (SPEC §4.1).
+    func selectionPopoverAnchor(id: String) -> (rect: NSRect, view: NSView)? {
+        if canvas.window != nil, let rect = canvas.viewRect(of: id) {
+            return (rect, canvas)
+        }
+        if outlineController.view.window != nil, let rect = outlineController.viewRect(of: id) {
+            return (rect, outlineController.outlineView)
+        }
+        return nil
+    }
+
+    /// True while the map pane is part of the window (Map and Side-by-
+    /// side); false in outline-only mode, where canvas-anchored actions
+    /// cannot present anything.
+    var isCanvasPaneVisible: Bool { canvas.window != nil }
+
     // MARK: tasks (F-TSK-1/2/3)
 
     /// ⇧⌘T: turns every selected node into a task — or, when all of

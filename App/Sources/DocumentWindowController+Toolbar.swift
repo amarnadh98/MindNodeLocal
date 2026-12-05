@@ -7,6 +7,8 @@ import CanvasKit
 /// validates by selection — plus the F-CAN-6 minimap wiring and the
 /// ⌥⌘M toggle persisted in UserDefaults.
 extension NSToolbarItem.Identifier {
+    /// §4.1's leading view switcher (Map / Outline / Side by side).
+    static let viewSwitcher = NSToolbarItem.Identifier("ArborToolbarViewSwitcher")
     /// §4.1 editing group.
     static let addChild = NSToolbarItem.Identifier("ArborToolbarAddChild")
     /// Always creates a sibling below (VoiceOver's semantics — ⏎'s
@@ -14,6 +16,16 @@ extension NSToolbarItem.Identifier {
     static let addSibling = NSToolbarItem.Identifier("ArborToolbarAddSibling")
     static let deleteSelection = NSToolbarItem.Identifier("ArborToolbarDelete")
     static let foldUnfold = NSToolbarItem.Identifier("ArborToolbarFoldUnfold")
+    /// §4.1 content group: Media, Task, Note, Connection.
+    static let media = NSToolbarItem.Identifier("ArborToolbarMedia")
+    static let task = NSToolbarItem.Identifier("ArborToolbarTask")
+    static let note = NSToolbarItem.Identifier("ArborToolbarNote")
+    static let connection = NSToolbarItem.Identifier("ArborToolbarConnection")
+    /// §4.1: Focus, Search and the sidebar toggles.
+    static let focus = NSToolbarItem.Identifier("ArborToolbarFocus")
+    static let search = NSToolbarItem.Identifier("ArborToolbarSearch")
+    static let inspector = NSToolbarItem.Identifier("ArborToolbarInspector")
+    static let notesSidebar = NSToolbarItem.Identifier("ArborToolbarNotesSidebar")
     /// F-CAN-2 zoom group.
     static let zoomOut = NSToolbarItem.Identifier("ArborToolbarZoomOut")
     static let zoomPercent = NSToolbarItem.Identifier("ArborToolbarZoomPercent")
@@ -28,6 +40,8 @@ extension NSToolbarItem.Identifier {
     static let present = NSToolbarItem.Identifier("ArborToolbarPresent")
     /// M6 (F-PRE-2): the Slides sidebar toggle.
     static let slidesSidebar = NSToolbarItem.Identifier("ArborToolbarSlidesSidebar")
+    /// §4.1's ⋯ pull-down: Study, Boundary, Summary and Export…
+    static let more = NSToolbarItem.Identifier("ArborToolbarMore")
 }
 
 @MainActor
@@ -35,18 +49,35 @@ extension DocumentWindowController {
     /// ⌥⌘M's persisted preference (per user, not per document).
     static let minimapDefaultsKey = "ShowsMinimap"
     /// The toolbar's identifier — also the UserDefaults key its
-    /// customization autosave lives under. The `.v3` suffix retires
-    /// `.v2` configurations saved before the Theme pull-down existed,
-    /// so everyone gets the new default item once (customization
-    /// carries on under `.v3`).
-    static let toolbarAutosaveName = "ArborDocumentToolbar.v3"
+    /// customization autosave lives under. The `.v4` suffix retires
+    /// `.v3` configurations saved before the §4.1 completion (view
+    /// switcher, content group, More, Search and sidebar toggles), so
+    /// everyone gets the new default once (customization carries on
+    /// under `.v4`).
+    static let toolbarAutosaveName = "ArborDocumentToolbar.v4"
 
-    /// The default item order (§4.1: editing left, zoom + minimap right
-    /// of the flexible space).
+    /// The default item order (SPEC §4.1, plus ADR-0036's theme door).
+    /// MindNode-like restraint: view switcher, the two creation doors,
+    /// the content group, Focus, then Present/More/Theme/Search and the
+    /// two sidebar toggles, with the zoom face and minimap at the
+    /// trailing edge. Everything else (Delete, Fold, Slides, the zoom
+    /// stepper, Fit) is in the Customize Toolbar palette.
     static let defaultToolbarItemOrder: [NSToolbarItem.Identifier] = [
-        .addChild, .addSibling, .deleteSelection, .foldUnfold, .theme,
+        .viewSwitcher,
+        .addChild, .addSibling,
+        .media, .task, .note, .connection, .focus,
         .flexibleSpace,
-        .present, .slidesSidebar,
+        .present, .more, .theme, .search, .inspector, .notesSidebar,
+        .zoomPercent, .minimap,
+    ]
+
+    /// Every identifier the Customize Toolbar palette offers — the
+    /// default set plus the editing, styling, slides and zoom extras.
+    static let allToolbarItemIdentifiers: [NSToolbarItem.Identifier] = [
+        .viewSwitcher,
+        .addChild, .addSibling, .deleteSelection, .foldUnfold,
+        .media, .task, .note, .connection, .focus,
+        .theme, .present, .more, .search, .inspector, .notesSidebar, .slidesSidebar,
         .zoomOut, .zoomPercent, .zoomIn, .zoomToFit, .minimap,
     ]
 
@@ -55,6 +86,7 @@ extension DocumentWindowController {
     func installChrome() {
         installToolbar()
         installMinimap()
+        installStatusBar()
     }
 
     private func installToolbar() {
@@ -118,6 +150,10 @@ extension DocumentWindowController {
         let percent = Self.zoomPercent(of: canvas.camera.scale)
         zoomPopupButton?.title = "\(percent)%"
         zoomPopupButton?.menu?.items.first?.title = "\(percent)%"
+        // SPEC §4.1: the status strip's zoom face follows too. The setter
+        // only writes when the whole percentage changes, so a pan at a
+        // steady zoom is a no-op.
+        statusBar?.setZoom(percent: percent)
     }
 
     static func zoomPercent(of scale: CGFloat) -> Int {
@@ -146,7 +182,7 @@ extension DocumentWindowController {
 
     // MARK: item construction
 
-    private func borderedItem(
+    func borderedItem(
         identifier: NSToolbarItem.Identifier,
         label: String,
         symbol: String,
@@ -220,6 +256,9 @@ extension DocumentWindowController {
     }
 
     func toolbarItem(for identifier: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        if let item = supplementaryToolbarItem(for: identifier) {
+            return item
+        }
         switch identifier {
         case .addChild:
             return borderedItem(
@@ -300,6 +339,9 @@ extension DocumentWindowController {
     /// NSToolbarItemValidation: nil-target items validate through the
     /// responder chain, which lands here (the window controller).
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        if let result = validateSupplementaryToolbarItem(item) {
+            return result
+        }
         switch item.itemIdentifier {
         case .addChild, .addSibling, .deleteSelection:
             // The actions commit-and-create (or edit text) while a node
@@ -337,10 +379,17 @@ extension DocumentWindowController {
                 ((UserDefaults.standard.object(forKey: Self.minimapDefaultsKey) as? Bool) ?? true)
                 ? .on : .off
             return true
+        case #selector(toggleStatusBarAction(_:)):
+            menuItem.state = DocumentPreferences.statusBarVisible ? .on : .off
+            return true
         case #selector(showTagPillsAction(_:)):
             menuItem.state =
                 ((UserDefaults.standard.object(forKey: Self.showsTagPillsDefaultsKey) as? Bool) ?? true)
                 ? .on : .off
+            return true
+        case #selector(toggleOutlineOptionAction(_:)):
+            guard let option = OutlinePreferences.Option(rawValue: menuItem.tag) else { return false }
+            menuItem.state = OutlinePreferences.isOn(option) ? .on : .off
             return true
         case #selector(highlightTasksAction(_:)):
             menuItem.state = canvas.highlight == .tasks ? .on : .off
@@ -426,7 +475,7 @@ extension DocumentWindowController: NSToolbarDelegate, NSToolbarItemValidation, 
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace] + Self.defaultToolbarItemOrder.filter { $0 != .flexibleSpace }
+        [.flexibleSpace] + Self.allToolbarItemIdentifiers
     }
 
     func toolbar(

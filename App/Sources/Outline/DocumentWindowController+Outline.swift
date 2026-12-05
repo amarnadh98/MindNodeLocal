@@ -26,6 +26,18 @@ extension DocumentWindowController {
         outlineController.onSelectionChange = { [weak self] ids in
             self?.outlineSelectionDidChange(ids)
         }
+        // F-OUT-5: the due chip and image thumbnail reuse the document's
+        // clock and the shared media store (the same decode the canvas
+        // draws from).
+        outlineController.nowProvider = { [weak self] in
+            self?.currentDate() ?? Date()
+        }
+        outlineController.thumbnailProvider = { [weak self] asset in
+            guard let self, let document = self.document as? MapDocument else { return nil }
+            return self.mediaCoordinator.assetStore.thumbnail(named: asset) {
+                document.assetData(asset)
+            }
+        }
 
         documentSplitView.isVertical = true
         documentSplitView.dividerStyle = .thin
@@ -58,6 +70,13 @@ extension DocumentWindowController {
         if window.isVisible {
             window.makeFirstResponder(mode == .map ? canvas : outlineController.outlineView)
         }
+        // SPEC §4.1: the strip rides under whichever main view shows.
+        // `attach` only moves it when the host actually changes, and it
+        // is inserted behind the floating bars, so a view switch never
+        // raises it over an open find/filter bar.
+        attachStatusBar()
+        relayoutBottomBars()
+        syncViewSwitcher()
         scheduleViewStateSave()
     }
 
@@ -71,6 +90,22 @@ extension DocumentWindowController {
 
     @objc func showSideBySideViewAction(_ sender: Any?) {
         applyViewMode(.sideBySide)
+    }
+
+    // MARK: F-OUT-5 options (View ▸ Outline Options)
+
+    /// Toggles one persisted outline option and refreshes every open
+    /// document's outline (the preference is app-level, like the
+    /// inspector's visibility).
+    @objc func toggleOutlineOptionAction(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem,
+            let option = OutlinePreferences.Option(rawValue: item.tag)
+        else { return }
+        OutlinePreferences.toggle(option)
+        for window in NSApp.windows {
+            (window.windowController as? DocumentWindowController)?
+                .outlineController.reloadOptions()
+        }
     }
 
     // MARK: selection sync (F-OUT-1: both live, both directions)
@@ -108,5 +143,12 @@ extension DocumentWindowController: NSSplitViewDelegate {
         // (⌘2 is the full-width mode) and never wider than a third.
         let width = splitView.bounds.width
         return min(max(proposedPosition, 220), width * 0.45)
+    }
+
+    /// Dragging the divider re-wraps the outline's rows (F-OUT-5): the
+    /// column follows the pane, so the memoized heights must be
+    /// re-measured — throttled to one pass per runloop turn.
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        outlineController.scheduleRowHeightRecalculation()
     }
 }

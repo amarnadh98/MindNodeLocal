@@ -2,7 +2,7 @@ import Foundation
 
 extension MapCommand {
     // Command dispatchers are wide switches by design.
-    // swiftlint:disable cyclomatic_complexity
+    // swiftlint:disable cyclomatic_complexity function_body_length
 
     /// The command that undoes this one, evaluated against the model state
     /// **before** this command applies. Applying the returned command to the
@@ -126,17 +126,27 @@ extension MapCommand {
             }
             return .setSide(id: id, side: node.side)
 
+        case .setSidePin(let id, _, _):
+            guard let node = model.nodes[id] else {
+                throw ArborError.commandFailure("missing node \(id)")
+            }
+            return .setSidePin(id: id, side: node.side, pinned: node.sidePinned == true)
+
         case .balanceRoots(let roots):
-            // Exact snapshot of every root child's pre-state side: the
-            // free children the forward command pinned return to nil and
-            // pinned ones are re-set to the same value.
+            // Exact snapshot of every root child's pre-state side AND
+            // pin flag: free children return to their previous side (or
+            // nil) with no pin, and user pins are re-set identically.
             var restore: [MapCommand] = []
             for rootID in roots {
                 guard model.nodes[rootID] != nil else {
                     throw ArborError.commandFailure("missing root \(rootID)")
                 }
                 for childID in model.nodes[rootID]?.children ?? [] {
-                    restore.append(.setSide(id: childID, side: model.nodes[childID]?.side))
+                    let node = model.nodes[childID]
+                    restore.append(
+                        .setSidePin(
+                            id: childID, side: node?.side,
+                            pinned: node?.sidePinned == true))
                 }
             }
             return .group(name: displayName, commands: restore)
@@ -388,7 +398,7 @@ extension MapCommand {
         return .group(name: displayName, commands: commands)
     }
 
-    // swiftlint:enable cyclomatic_complexity
+    // swiftlint:enable cyclomatic_complexity function_body_length
 
     private var createdNodeID: String {
         switch self {

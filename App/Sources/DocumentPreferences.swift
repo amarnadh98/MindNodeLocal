@@ -37,6 +37,20 @@ enum DocumentPreferences {
         set { suite.set(newValue, forKey: Keys.notesSidebarVisible) }
     }
 
+    /// Whether the status strip under the canvas is visible (SPEC §4.1).
+    /// Defaults on; absent reads as visible, matching the Settings row's
+    /// default. Window-chrome preference, shared with
+    /// `AppSettings.showsStatusBarKey`.
+    static var statusBarVisible: Bool {
+        get {
+            guard let stored = suite.object(forKey: Keys.statusBarVisible) as? Bool else {
+                return true
+            }
+            return stored
+        }
+        set { suite.set(newValue, forKey: Keys.statusBarVisible) }
+    }
+
     /// Recently picked colors, newest first (F-STY-7), capped at 12.
     static var recentColors: [String] {
         get { suite.stringArray(forKey: Keys.recentColors) ?? [] }
@@ -128,6 +142,7 @@ enum DocumentPreferences {
     private enum Keys {
         static let inspectorVisible = "arbor.inspectorVisible"
         static let notesSidebarVisible = "arbor.notesSidebarVisible"
+        static let statusBarVisible = AppSettings.showsStatusBarKey
         static let recentColors = "arbor.recentColors"
         static let spacingPreset = "arbor.spacingPreset"
         static let siblingGap = "arbor.siblingGap"
