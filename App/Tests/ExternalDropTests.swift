@@ -159,6 +159,28 @@ struct ExternalDropTests {
         document.close()
     }
 
+    @Test func outlineValidationRejectsNonOutlineFilesAndAcceptsText() throws {
+        let (document, controller) = try makeShownDropDocument()
+        let source = controller.outlineController.dataSource
+
+        let textBoard = NSPasteboard(name: NSPasteboard.Name("arbor-drop-\(UUID().uuidString)"))
+        textBoard.clearContents()
+        let textItem = NSPasteboardItem()
+        textItem.setString("- Kid", forType: CanvasDropClassifier.markdownType)
+        textBoard.writeObjects([textItem])
+        #expect(source.hasExternalPayload(from: textBoard))
+
+        let fileBoard = NSPasteboard(name: NSPasteboard.Name("arbor-drop-\(UUID().uuidString)"))
+        fileBoard.clearContents()
+        let fileItem = NSPasteboardItem()
+        let pdf = URL(fileURLWithPath: "/tmp/arbor-drop.pdf")
+        fileItem.setData(pdf.dataRepresentation, forType: .fileURL)
+        fileBoard.writeObjects([fileItem])
+        #expect(!source.hasExternalPayload(from: fileBoard))
+
+        document.close()
+    }
+
     // MARK: helpers
 
     private func makeShownDropDocument() throws

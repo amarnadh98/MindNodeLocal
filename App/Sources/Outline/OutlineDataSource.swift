@@ -114,7 +114,7 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
             return validateInternalDrop(
                 dragged: dragged, item: item, index: index, controller: controller)
         }
-        guard externalPayload(from: info.draggingPasteboard) != nil,
+        guard hasExternalPayload(from: info.draggingPasteboard),
             externalInsertion(item: item, index: index) != nil
         else { return [] }
         return .copy
@@ -209,6 +209,18 @@ final class OutlineDataSource: NSObject, NSOutlineViewDataSource, NSOutlineViewD
     enum ExternalDropPayload: Equatable {
         case text(String, PasteFormat?)
         case url(String, String?)
+    }
+
+    /// Cheap validation: does the pasteboard carry an outline flavour?
+    /// File drops only check their extensions — the contents are read
+    /// once, on accept, not on every hover update.
+    func hasExternalPayload(from pasteboard: NSPasteboard) -> Bool {
+        let files = CanvasDropClassifier.fileURLs(from: pasteboard)
+        if !files.isEmpty {
+            return files.allSatisfy { CanvasDropClassifier.textFormat(for: $0) != nil }
+        }
+        if CanvasDropClassifier.url(from: pasteboard) != nil { return true }
+        return CanvasDropClassifier.text(from: pasteboard) != nil
     }
 
     /// Reads the same external flavours the canvas accepts. Text files
