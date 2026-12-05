@@ -116,6 +116,43 @@ final class AutomationRouter {
         select(node: node, in: document)
     }
 
+    /// `open` with the file already resolved by the library index
+    /// (F-REL-5 cross-map links): an already-open document is fronted
+    /// in place, otherwise `url` opens and `node` is selected after
+    /// load. Shares the front/select/async-open helpers with the
+    /// URL-scheme route instead of duplicating them.
+    func openResolvedMap(at url: URL, docID: String?, node: String?) {
+        if let docID, let open = AppMapDirectory.openDocument(docID: docID) {
+            front(open)
+            if let node {
+                select(node: node, in: open)
+            }
+            return
+        }
+        if !url.path.isEmpty, let open = AppMapDirectory.openDocument(matching: url.path) {
+            front(open)
+            if let node {
+                select(node: node, in: open)
+            }
+            return
+        }
+        guard !url.path.isEmpty else {
+            presentError("the linked map has no file on disk yet — save it, then follow the link")
+            return
+        }
+        NSDocumentController.shared.openDocument(
+            withContentsOf: url, display: true
+        ) { document, _, error in
+            MainActor.assumeIsolated {
+                if let document {
+                    self.opened(document: document, node: node)
+                } else if let error {
+                    self.presentError("The map could not be opened: \(error)")
+                }
+            }
+        }
+    }
+
     /// `new`: an untitled document whose initial content is the imported
     /// outline — the sanctioned import path (SPEC §5.17), so the fresh
     /// document is not a command-apply on a pristine placeholder.
@@ -210,12 +247,17 @@ final class AutomationRouter {
     }
 
     /// Selects (and centers) a node in every window controller's canvas.
-    /// Selection ids under a folded parent sanitize away on the canvas
-    /// (ADR-0005's contract); unfolding for deep links is left to the
-    /// user — folds are model state, and the route must not mutate them.
+    /// The id is resolved case-insensitively first: links and the Concept
+    /// Index lowercase node ids, the model does not. Selection ids under
+    /// a folded parent sanitize away on the canvas (ADR-0005's contract);
+    /// unfolding for deep links is left to the user — folds are model
+    /// state, and the route must not mutate them.
     private func select(node: String, in document: NSDocument) {
+        guard let map = document as? MapDocument,
+            let resolved = map.model.nodeID(matching: node)
+        else { return }
         for case let controller as DocumentWindowController in document.windowControllers {
-            controller.canvas.setSelection([node])
+            controller.canvas.setSelection([resolved])
             controller.canvas.jumpToSelectionAction(nil)
         }
     }

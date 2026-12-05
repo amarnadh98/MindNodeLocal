@@ -20,9 +20,22 @@ public enum ArborLink: Sendable, Equatable {
         if trimmed.lowercased().hasPrefix("x-arbor://") {
             guard let components = URLComponents(string: trimmed) else { return nil }
             let query = components.queryItems ?? []
-            let docID = query.first(where: { $0.name == "doc" })?.value
-            let nodeID = query.first(where: { $0.name == "node" })?.value
-            return .arbor(docID: docID?.nilIfEmpty, nodeID: nodeID?.nilIfEmpty)
+            let queryDocID = query.first(where: { $0.name == "doc" })?.value?.nilIfEmpty
+            let queryNodeID = query.first(where: { $0.name == "node" })?.value?.nilIfEmpty
+            if queryDocID != nil || queryNodeID != nil {
+                return .arbor(docID: queryDocID, nodeID: queryNodeID)
+            }
+            // The Concept Index writes the path form
+            // (`x-arbor://<docID>/<nodeID>`, MapLibrary.ArborLink); the
+            // query form above is the SPEC's. Accept both — the host is
+            // the docID unless it is the route name "open".
+            if let host = components.host?.nilIfEmpty,
+                host.caseInsensitiveCompare("open") != .orderedSame
+            {
+                let nodeID = components.path.split(separator: "/").first.map(String.init)
+                return .arbor(docID: host, nodeID: nodeID)
+            }
+            return .arbor(docID: nil, nodeID: nil)
         }
 
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {

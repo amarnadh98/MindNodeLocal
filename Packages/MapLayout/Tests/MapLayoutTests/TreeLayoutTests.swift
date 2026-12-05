@@ -6,6 +6,7 @@ import Testing
 
 let allStructures: [LayoutStructure] = [
     .mindmapBalanced, .mindmapRight, .mindmapLeft, .orgDown, .orgUp, .logicChartRight,
+    .radial, .treeList, .timeline, .fishbone,
 ]
 
 func node(_ id: String, _ width: CGFloat, _ height: CGFloat, _ children: [LayoutNode] = []) -> LayoutNode {
