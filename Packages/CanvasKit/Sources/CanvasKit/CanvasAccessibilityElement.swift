@@ -14,9 +14,10 @@ import MapRender
 ///
 /// The label is the node's title (an empty node reads "Empty node"); the
 /// value describes the subtree ("3 children, collapsed" / "1 child,
-/// expanded" / "leaf", plus the task-progress hook text once tasks
-/// exist). Selection, disclosure and custom actions are set at build
-/// time and refreshed when the scene or selection changes; the frame is
+/// expanded" / "leaf", then the decoration text: task state and
+/// progress, tag names, note/link presence and — F-TSK-3 — the due date
+/// and priority). Selection, disclosure and custom actions are set at
+/// build time and refreshed when the scene or selection changes; the frame is
 /// computed live from the canvas's camera and window so it stays correct
 /// through pan and zoom without any invalidation traffic.
 ///
@@ -110,8 +111,9 @@ final class CanvasAccessibilityElement: NSAccessibilityElement {
     }
 
     /// The VoiceOver text of a node's decorations: "task, done" /
-    /// "task, open" / "task 7 of 12 done", the tag names, "has note",
-    /// "has link" (SPEC §11.6, minimally extending ADR-0007's row).
+    /// "task, open" / "task 7 of 12 done", the due date and overdue
+    /// state, the priority, the tag names, "has note", "has link"
+    /// (SPEC §11.6, minimally extending ADR-0007's row).
     static func decorationText(_ decorations: NodeDecorations) -> [String] {
         var parts: [String] = []
         switch decorations.task {
@@ -121,6 +123,12 @@ final class CanvasAccessibilityElement: NSAccessibilityElement {
             parts.append("task \(completed) of \(total) done")
         case nil:
             break
+        }
+        if let due = decorations.due {
+            parts.append(due.isOverdue ? "overdue \(due.text)" : "due \(due.text)")
+        }
+        if let priority = decorations.priority {
+            parts.append("priority \(priority)")
         }
         if !decorations.tags.isEmpty {
             parts.append("tags " + decorations.tags.map(\.name).joined(separator: " "))

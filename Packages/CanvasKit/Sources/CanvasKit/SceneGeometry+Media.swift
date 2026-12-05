@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import MapCore
 import MapLayout
 import MapRender
@@ -21,6 +22,9 @@ extension SceneGeometry {
         let tagByID: [String: Tag]
         let hasTagDefinitions: Bool
         let showsTagPills: Bool
+        /// F-TSK-3: the day the due chips read against (injected so a
+        /// scene build is deterministic in tests, ADR-0038).
+        let now: Date
         /// F-TAG-3 hide mode: ids kept out of the scene. The host must
         /// rebuild fully when the pruned set changes (child lists are
         /// layout inputs — the dirty path can't see filter flips).
@@ -62,7 +66,7 @@ extension SceneGeometry {
             let nodeDecorations = decoration(
                 for: node, ratio: inputs.progress.isEmpty ? nil : inputs.progress[id],
                 tagByID: inputs.tagByID, hasTagDefinitions: inputs.hasTagDefinitions,
-                showsTagPills: inputs.showsTagPills)
+                showsTagPills: inputs.showsTagPills, measurer: inputs.measurer, now: inputs.now)
             inputs.cache.decorations[id] = nodeDecorations
             let key = SceneBuildCache.SizeKey(
                 id: id, title: title ?? node.title, themeID: inputs.caches.theme.id, level: depth,
@@ -108,12 +112,13 @@ extension SceneGeometry {
 
     /// One node's decoration value (M3): the task mark (a checkbox for a
     /// leaf task, F-TSK-1; a progress ring when the subtree holds task
-    /// descendants, F-TSK-2), the note/link badges, the marker row, the
-    /// image block, the citation chip, the attachment badge and the tag
-    /// pills resolved from the document's tag table.
+    /// descendants, F-TSK-2), the due chip and priority badge (F-TSK-3),
+    /// the note/link badges, the marker row, the image block, the
+    /// citation chip, the attachment badge and the tag pills resolved
+    /// from the document's tag table.
     static func decoration(
         for node: Node, ratio: TaskRatio?, tagByID: [String: Tag],
-        hasTagDefinitions: Bool, showsTagPills: Bool
+        hasTagDefinitions: Bool, showsTagPills: Bool, measurer: TextMeasurer, now: Date
     ) -> NodeDecorations? {
         var task: TaskMark?
         if let ratio, ratio.total > 0 {
@@ -145,6 +150,28 @@ extension SceneGeometry {
                 placement: stored.placement)
         }
 
+        // F-TSK-3: the due chip is a layout input (its measured label
+        // width) and the priority badge is fixed-size; both read the
+        // task the binder already holds.
+        var due: DueDateBadge?
+        if let raw = node.task?.due, let label = TaskRecurrence.label(due: raw, now: now) {
+            let font = FontSpec(
+                size: NodeDecorationMetrics.dueChipFontSize, weight: 0.2)
+            let width =
+                measurer.singleLineSize(NodeTitle(text: label), font: font).width
+                + NodeDecorationMetrics.dueChipPadding * 2
+            due = DueDateBadge(
+                text: label, width: width,
+                isOverdue: TaskRecurrence.isOverdue(due: raw, now: now))
+        }
+
+        // Only F-TSK-3's 1–3 levels draw a badge; anything else stored
+        // by an importer stays data without inventing a chip.
+        var priority: Int?
+        if let stored = node.task?.priority, (1...3).contains(stored) {
+            priority = stored
+        }
+
         let value = NodeDecorations(
             task: task,
             hasNote: node.note != nil,
@@ -154,7 +181,9 @@ extension SceneGeometry {
             image: image,
             math: node.math == true,
             source: node.source?.url,
-            attachmentCount: node.attachments?.count ?? 0)
+            attachmentCount: node.attachments?.count ?? 0,
+            due: due,
+            priority: priority)
         return value.isEmpty ? nil : value
     }
 }
