@@ -101,7 +101,10 @@ struct NodeContentTests {
         defer { document.close() }
         document.undoManager?.groupsByEvent = false
 
-        let now = Date()
+        // Pin the day: a real `Date()` would flip at midnight and make
+        // this test flaky (today/tomorrow would race the wall clock).
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        controller.currentDate = { now }
         let today = TaskRecurrence.string(from: now)
         let tomorrow = try #require(
             TaskRecurrence.advance(due: today, rule: "daily", now: now))
@@ -141,6 +144,36 @@ struct NodeContentTests {
         document.undoManager?.undo()
         #expect(document.model.nodes["a"]?.task?.done == false)
         #expect(document.model.nodes["a"]?.task?.due == today)
+    }
+
+    /// F-TSK-3: a map left open across midnight must not keep yesterday's
+    /// chip. The controller listens for the day-change notification and
+    /// rebuilds the whole scene against its injected clock, so "Today"
+    /// becomes the overdue "Yesterday" without any model change.
+    @Test func dayChangeRebuildsDueChipsAgainstTheInjectedClock() throws {
+        let (document, controller, canvas) = try Self.makeShownTaskDocument()
+        defer { document.close() }
+
+        let firstDay = Date(timeIntervalSince1970: 1_800_000_000)
+        controller.currentDate = { firstDay }
+        let due = TaskRecurrence.string(from: firstDay)
+        var model = document.model
+        model.nodes["parent"]?.task = NodeTask(due: due)
+        document.store.replaceModel(model)
+        controller.updateScene(preserveCamera: true)
+
+        let before = try #require(canvas.scene?.nodes["parent"]?.decorations?.due)
+        #expect(before.text == "Today")
+        #expect(before.isOverdue == false)
+
+        let secondDay = try #require(
+            Calendar.taskDefault.date(byAdding: .day, value: 1, to: firstDay))
+        controller.currentDate = { secondDay }
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+
+        let after = try #require(canvas.scene?.nodes["parent"]?.decorations?.due)
+        #expect(after.text == "Yesterday")
+        #expect(after.isOverdue, "the chip turns red the day after the due date")
     }
 
     @Test func ringClickCompletesAllLeafTasksInOneStep() throws {

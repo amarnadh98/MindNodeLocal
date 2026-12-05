@@ -97,14 +97,27 @@ public enum TaskRecurrence {
     /// or unparsable `due` starts from today, so the first completion of
     /// a repeating task still schedules its next occurrence. Nil when the
     /// rule cannot advance (`nil`, "none", "custom" without an interval).
+    ///
+    /// Month and year steps step **from the original due day** rather
+    /// than from the last clamped occurrence, so an overdue catch-up
+    /// keeps the anchor: 31 Jan catches up to 31 Mar, not 28 Mar. A
+    /// due day that is its month's last day keeps month-end semantics
+    /// ("last day stays last day"); every other day keeps its
+    /// day-of-month and clamps to the target month's length (ADR-0038).
     public static func advance(
         due: String?, rule: String?, now: Date, calendar: Calendar = .taskDefault
     ) -> String? {
         guard let step = self.rule(rule) else { return nil }
         let today = calendar.startOfDay(for: now)
-        var next = (due.flatMap { date(from: $0, calendar: calendar) }) ?? today
+        let origin = (due.flatMap { date(from: $0, calendar: calendar) }) ?? today
+        var next = origin
+        var occurrence = 0
         repeat {
-            guard let stepped = stepDate(next, by: step, calendar: calendar) else { return nil }
+            occurrence += 1
+            guard
+                let stepped = steppedDate(
+                    from: origin, occurrences: occurrence, by: step, calendar: calendar)
+            else { return nil }
             next = stepped
         } while next <= today
         return string(from: next, calendar: calendar)
@@ -133,31 +146,102 @@ public enum TaskRecurrence {
         case 1: return "Tomorrow"
         default: break
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
+        // The en_US_POSIX "MMM d" fields, spelled from a fixed table.
+        // §11.8: a `DateFormatter` per due node cost ~863 ms over a
+        // 5,000-node scene build; components plus this table are pure
+        // value work, so the labels stay identical and the scene build
+        // stays inside its budget (ADR-0038).
+        let parts = calendar.dateComponents([.year, .month, .day], from: value)
+        guard let dueYear = parts.year, let month = parts.month,
+            let dayOfMonth = parts.day, (1...12).contains(month)
+        else { return nil }
+        let label = "\(shortMonthNames[month - 1]) \(dayOfMonth)"
         let currentYear = calendar.component(.year, from: today)
-        let dueYear = calendar.component(.year, from: value)
-        formatter.dateFormat = dueYear == currentYear ? "MMM d" : "MMM d, yyyy"
-        return formatter.string(from: value)
+        return dueYear == currentYear ? label : "\(label), \(dueYear)"
     }
+
+    /// The en_US_POSIX short month names ("Jan"…"Dec"), the same forms
+    /// `DateFormatter` produced before the label path became formatter-free.
+    private static let shortMonthNames = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
 
     // MARK: stepping
 
-    private static func stepDate(
-        _ date: Date, by rule: Rule, calendar: Calendar
+    /// The `occurrences`-th step from the original due day. Keeping the
+    /// origin as the anchor is what stops a short month from dragging a
+    /// month-end due date backwards for the rest of the series.
+    private static func steppedDate(
+        from origin: Date, occurrences: Int, by rule: Rule, calendar: Calendar
     ) -> Date? {
-        let component: Calendar.Component
         switch rule.unit {
-        case .day: component = .day
-        case .week: component = .weekOfYear
-        case .month: component = .month
-        case .year: component = .year
+        case .day:
+            return step(origin, .day, rule.interval * occurrences, calendar)
+        case .week:
+            return step(origin, .weekOfYear, rule.interval * occurrences, calendar)
+        case .month:
+            return monthStep(from: origin, months: rule.interval * occurrences, calendar: calendar)
+        case .year:
+            return yearStep(from: origin, years: rule.interval * occurrences, calendar: calendar)
         }
-        guard let stepped = calendar.date(byAdding: component, value: rule.interval, to: date)
+    }
+
+    private static func step(
+        _ origin: Date, _ component: Calendar.Component, _ value: Int, _ calendar: Calendar
+    ) -> Date? {
+        guard let stepped = calendar.date(byAdding: component, value: value, to: origin)
         else { return nil }
         return calendar.startOfDay(for: stepped)
+    }
+
+    /// Adds whole months to `origin`'s month and resolves the day from
+    /// `origin`'s anchor: its month's last day stays the target month's
+    /// last day, every other day clamps to the target month's length.
+    private static func monthStep(
+        from origin: Date, months: Int, calendar: Calendar
+    ) -> Date? {
+        let parts = calendar.dateComponents([.year, .month, .day], from: origin)
+        guard let year = parts.year, let month = parts.month, let day = parts.day,
+            let monthStart = calendar.date(from: DateComponents(year: year, month: month)),
+            let targetMonthStart = calendar.date(byAdding: .month, value: months, to: monthStart)
+        else { return nil }
+        let targetDay = anchoredDay(
+            day, of: origin, inTargetMonthStarting: targetMonthStart, calendar: calendar)
+        var target = calendar.dateComponents([.year, .month], from: targetMonthStart)
+        target.day = targetDay
+        guard let value = calendar.date(from: target) else { return nil }
+        return calendar.startOfDay(for: value)
+    }
+
+    /// The yearly counterpart of `monthStep`: same month, target year,
+    /// day anchored to the origin's month length. 29 February therefore
+    /// stays the last day of February in common years and returns to the
+    /// 29th in the next leap year.
+    private static func yearStep(
+        from origin: Date, years: Int, calendar: Calendar
+    ) -> Date? {
+        let parts = calendar.dateComponents([.year, .month, .day], from: origin)
+        guard let year = parts.year, let month = parts.month, let day = parts.day,
+            let targetMonthStart = calendar.date(
+                from: DateComponents(year: year + years, month: month))
+        else { return nil }
+        let targetDay = anchoredDay(
+            day, of: origin, inTargetMonthStarting: targetMonthStart, calendar: calendar)
+        let target = DateComponents(year: year + years, month: month, day: targetDay)
+        guard let value = calendar.date(from: target) else { return nil }
+        return calendar.startOfDay(for: value)
+    }
+
+    /// The day `origin`'s anchor lands on in the target month: the
+    /// origin's last day of month maps to the target's last day,
+    /// anything else clamps the stored day-of-month.
+    private static func anchoredDay(
+        _ day: Int, of origin: Date, inTargetMonthStarting target: Date, calendar: Calendar
+    ) -> Int {
+        let originDays = calendar.range(of: .day, in: .month, for: origin)?.count ?? day
+        let targetDays = calendar.range(of: .day, in: .month, for: target)?.count ?? day
+        return day == originDays ? targetDays : min(day, targetDays)
     }
 }
 

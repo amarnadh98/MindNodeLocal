@@ -57,7 +57,7 @@ extension DocumentWindowController {
         let allDone = ids.allSatisfy { store.model.nodes[$0]?.task?.done == true }
         guard
             let command = MapCommand.completeOrReopen(
-                ids: ids, done: !allDone, now: Date(), in: store.model)
+                ids: ids, done: !allDone, now: currentDate(), in: store.model)
         else { return }
         performKeepingSelection(command)
     }
@@ -69,7 +69,7 @@ extension DocumentWindowController {
         guard let store = contentStore, let done = store.model.nodes[id]?.task?.done else { return }
         guard
             let command = MapCommand.completeOrReopen(
-                ids: [id], done: !done, now: Date(), in: store.model)
+                ids: [id], done: !done, now: currentDate(), in: store.model)
         else { return }
         perform(command) { _ in [id] }
     }
@@ -78,7 +78,9 @@ extension DocumentWindowController {
     /// leaf task in the subtree — one grouped step.
     func setLeafTasks(id: String, done: Bool) {
         guard let store = contentStore else { return }
-        guard let command = MapCommand.setLeafTasksDone(parent: id, done: done, in: store.model)
+        guard
+            let command = MapCommand.setLeafTasksDone(
+                parent: id, done: done, now: currentDate(), in: store.model)
         else { return }
         perform(command) { _ in [id] }
     }

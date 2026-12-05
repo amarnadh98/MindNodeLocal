@@ -56,9 +56,23 @@ means, and which rule syntax is accepted.
    forward one interval at a time, while a task completed early advances
    from its own due date (keeping weekday/month-day alignment). A
    missing or unparsable due date starts from today, so the first
-   completion still schedules the next occurrence. Month and year steps
-   use `Calendar.date(byAdding:)`, so 31 January + 1 month is 28/29
-   February and 29 February + 1 year is 28 February.
+   completion still schedules the next occurrence.
+
+   Month and year steps keep a **day-of-month anchor** derived from the
+   stored due date, because only `due` is stored (no separate anchor
+   field and no format change): if the due day is its month's last day,
+   every later occurrence keeps month-end semantics ("the last day stays
+   the last day"); otherwise the anchor is that day-of-month, clamped to
+   the target month's length. The step is measured from the **original**
+   due day on every iteration, not from the previous clamped result, so
+   overdue catch-up follows the same table as one-at-a-time completion.
+   The tables are therefore 31 Jan → 28 Feb → 31 Mar → 30 Apr, and 29
+   Feb → 28 Feb → … → 29 Feb in the next leap year. A consequence of
+   storing only `due` is that once a non-month-end day clamps into a
+   short month (30 Jan → 28 Feb), the stored day *is* that month's last
+   day, so the next occurrence adopts month-end semantics (→ 31 Mar).
+   Documented rather than guessed around: the alternative would need an
+   extra persisted anchor field.
 
    Accepted rules (case-insensitive): `daily`, `weekly`, `monthly`,
    `yearly`, and the custom interval `every:<n>:<day|week|month|year>`
@@ -86,6 +100,21 @@ means, and which rule syntax is accepted.
 8. **Accessibility speaks the chips.** The canvas row's value gains
    "due Dec 1" / "overdue Dec 1" and "priority 1" alongside the task
    state, so VoiceOver users hear what the chip shows.
+
+9. **Chips refresh when the day does.** Scene rebuilds are driven by
+   model changes and dirty nodes, so a map left open across midnight
+   would otherwise keep "Today" on yesterday's date. Each document
+   window observes `NSCalendarDayChanged`, `NSSystemClockDidChange` and
+   `NSWorkspace.didWakeNotification` and performs a **full** scene
+   rebuild (no command dirtied the label inputs). The rebuild reads an
+   injectable `currentDate`, so hosted tests pin the day and post the
+   notification instead of waiting for a real midnight.
+
+   The label itself no longer builds a `DateFormatter` per call: it
+   reads the day components and a fixed en_US_POSIX short-month table,
+   keeping the labels byte-identical while removing ~863 ms from a
+   5,000-node scene build (§11.8). A MapCore release-mode timing test
+   guards the budget.
 
 ## Consequences
 

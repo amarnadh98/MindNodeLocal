@@ -51,6 +51,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// persists (F-CAN-8); injectable so tests don't wait a real second.
     var viewStateSaveDelay: Duration = .seconds(1)
 
+    /// F-TSK-3: the clock the due chips and recurrence read. Injectable
+    /// so hosted tests pin the day instead of depending on the wall
+    /// clock near midnight; the day-boundary notifications rebuild the
+    /// scene against a fresh value (DocumentWindowController+DayBoundary).
+    var currentDate: () -> Date = { Date() }
+
     // MARK: F-FOC wiring (find, focus, zen, quick open)
     // The coordinator owns all F-FOC state; the hooks below are the
     // only touch points in this shared file. See
@@ -195,6 +201,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         setupAccessibility()
         // M3: notes/links/tasks/tags closures (DocumentWindowController+Content).
         setupContent()
+        // F-TSK-3: midnight/clock-change/wake rebuild the due chips.
+        observeDayBoundaryChanges()
         // F-REL: connection interactions and the relation accessibility
         // hooks route through the same store paths as the menus.
         installRelationHandlers()
@@ -375,7 +383,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             showsTagPills: showsTagPills,
             prunedIDs: mediaCoordinator.prunedIDs(model: model),
             editingTitle: editingDraftTitle,
-            theme: ThemeCatalog.shared.theme(for: model))
+            theme: ThemeCatalog.shared.theme(for: model),
+            now: currentDate())
         canvas.scene = scene
         // F-CAN-6: the minimap mirrors the rebuilt scene (its cached
         // image re-renders here, on scene change only).
@@ -411,7 +420,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             spacing: effectiveLayoutSpacing,
             dirty: [id],
             editingTitle: editingDraftTitle,
-            theme: ThemeCatalog.shared.theme(for: model))
+            theme: ThemeCatalog.shared.theme(for: model),
+            now: currentDate())
         canvas.scene = scene
         canvas.dragModel = model
     }
@@ -456,7 +466,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 spacing: effectiveLayoutSpacing,
                 dirty: dirty,
                 editingTitle: editingDraftTitle,
-                theme: ThemeCatalog.shared.theme(for: model))
+                theme: ThemeCatalog.shared.theme(for: model),
+                now: currentDate())
             canvas.scene = scene
             // F-CAN-6: the minimap mirrors the rebuilt scene here too —
             // the incremental path also moves frames (a drag, a root

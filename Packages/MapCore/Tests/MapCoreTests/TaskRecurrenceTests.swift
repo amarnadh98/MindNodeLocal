@@ -45,6 +45,58 @@ struct TaskRecurrenceTests {
             "29 February clamps in a common year")
     }
 
+    /// ADR-0038's anchor rule: a due day that is its month's last day
+    /// stays the last day of every later month. Repeated completions
+    /// must not drag 31 January back to the 28th forever.
+    @Test func monthEndStaysMonthEndAcrossCompletions() throws {
+        var due = "2026-01-31"
+        let expected = ["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]
+        for next in expected {
+            let today = try #require(TaskRecurrence.date(from: due, calendar: utc))
+            due = try #require(advance(due, "monthly", now: today))
+            #expect(due == next)
+        }
+    }
+
+    /// Overdue catch-up measures from the original due day, so skipping
+    /// February lands on 31 March rather than the clamped 28th.
+    @Test func monthEndOverdueCatchUpKeepsTheAnchor() {
+        #expect(
+            advance("2026-01-31", "monthly", now: day(2026, 3, 15)) == "2026-03-31",
+            "the catch-up must not inherit February's clamped day")
+        #expect(
+            advance("2026-01-31", "monthly", now: day(2026, 3, 31)) == "2026-04-30",
+            "the target day itself is not the next occurrence")
+    }
+
+    /// A non-last day keeps its day-of-month and only clamps inside a
+    /// short month. Once the stored due lands on that month's last day,
+    /// the month-end rule takes over — the documented consequence of
+    /// storing only `due` (ADR-0038).
+    @Test func nonMonthEndDayKeepsItsAnchorThenAdoptsMonthEnd() throws {
+        let january = try #require(TaskRecurrence.date(from: "2026-01-30", calendar: utc))
+        let february = try #require(advance("2026-01-30", "monthly", now: january))
+        #expect(february == "2026-02-28", "30 January clamps to the short month")
+        let march = try #require(advance(february, "monthly", now: day(2026, 2, 28)))
+        #expect(
+            march == "2026-03-31",
+            "February's stored last day carries month-end semantics forward")
+        #expect(
+            advance("2026-01-30", "monthly", now: day(2026, 2, 15)) == "2026-02-28",
+            "a future step still measures from the 30th")
+    }
+
+    /// The leap-day series returns to 29 February in the next leap year.
+    @Test func leapDayKeepsMonthEndAcrossYears() throws {
+        var due = "2028-02-29"
+        let expected = ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]
+        for next in expected {
+            let today = try #require(TaskRecurrence.date(from: due, calendar: utc))
+            due = try #require(advance(due, "yearly", now: today))
+            #expect(due == next)
+        }
+    }
+
     @Test func overdueTaskCatchesUpPastToday() {
         let now = day(2026, 12, 5)
         // Stepping once would land on 2026-11-29 … still overdue; the
@@ -173,9 +225,36 @@ struct TaskRecurrenceTests {
         let now = day(2026, 12, 5)
         let command = try #require(
             MapCommand.completeOrReopen(ids: ["daily"], done: false, now: now, in: model))
+        #expect(command.displayName == "Reopen Task", "the undo menu says what it does")
         try command.apply(to: &model)
         #expect(model.nodes["daily"]?.task?.done == false)
         #expect(model.nodes["daily"]?.task?.due == "2026-12-05")
+    }
+
+    /// A done repeating task (an import can carry `done: true` plus a
+    /// repeat rule) is already in the requested state: completing it
+    /// must not advance its due date or push an undo step.
+    @Test func completingAnAlreadyDoneRepeatingTaskIsANoOp() {
+        var model = makeTaskModel()
+        model.nodes["daily"]?.task?.done = true
+        let now = day(2026, 12, 5)
+        #expect(
+            MapCommand.completeOrReopen(ids: ["daily"], done: true, now: now, in: model) == nil,
+            "done + repeat under Complete must not advance")
+        model.nodes["leaf"]?.task?.done = true
+        #expect(
+            MapCommand.setLeafTasksDone(parent: "parent", done: true, now: now, in: model) == nil,
+            "a ring click over only done repeating leaves is a no-op")
+    }
+
+    @Test func groupedReopenUsesTheReopenActionName() throws {
+        var model = makeTaskModel()
+        model.nodes["plain"]?.task?.done = true
+        model.nodes["daily"]?.task?.done = true
+        let command = try #require(
+            MapCommand.completeOrReopen(
+                ids: ["plain", "daily"], done: false, now: day(2026, 12, 5), in: model))
+        #expect(command.displayName == "Reopen Task")
     }
 
     @Test func mixedSelectionGroupsIntoOneCommandAndInvertsExactly() throws {

@@ -60,6 +60,10 @@ extension MapCommand {
         var commands: [MapCommand] = []
         for id in ids.sorted() {
             guard let task = model.nodes[id]?.task else { continue }
+            // Already in the requested state: no phantom step — this
+            // also covers a done repeating task (an import can carry
+            // `done: true` + a repeat rule), which must not advance.
+            guard task.done != done else { continue }
             if done,
                 let advanced = TaskRecurrence.advance(
                     due: task.due, rule: task.repeat, now: now)
@@ -73,16 +77,17 @@ extension MapCommand {
                             done: false, due: advanced, priority: task.priority,
                             repeat: task.repeat, reminderID: task.reminderID)))
             } else {
-                guard task.done != done else { continue }
                 commands.append(.setTaskDone(ids: [id], done: done))
             }
         }
         guard !commands.isEmpty else { return nil }
+        // A plain single state flip keeps `setTaskDone`'s own action
+        // name, which reads "Complete Task" or "Reopen Task" from the
+        // target state.
         if commands.count == 1, case .setTaskDone = commands[0] {
-            // A plain completion keeps `setTaskDone`'s own action name.
             return commands[0]
         }
-        return .group(name: "Complete Task", commands: commands)
+        return .group(name: done ? "Complete Task" : "Reopen Task", commands: commands)
     }
 
     /// F-EDT-10 smart typing on title commit: ONE grouped step that
