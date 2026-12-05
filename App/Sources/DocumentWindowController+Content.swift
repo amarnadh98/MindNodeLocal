@@ -96,18 +96,6 @@ extension DocumentWindowController {
         openNotePopover(id: id)
     }
 
-    func openNotePopover(id: String) {
-        guard let store = contentStore, let node = store.model.nodes[id] else { return }
-        notePopoverHolder = NotePopoverHolder(nodeID: id, note: node.note) { [weak self] nodeID, text in
-            guard let self else { return }
-            let unchanged = self.contentStore?.model.nodes[nodeID]?.note == text
-            if !unchanged {
-                self.perform(.setNote(id: nodeID, note: text.isEmpty ? nil : text)) { _ in [nodeID] }
-            }
-        }
-        notePopoverHolder?.present(anchor: canvas.viewRect(of: id) ?? canvas.bounds, of: canvas)
-    }
-
     // MARK: links (F-CNT-4)
 
     /// ⌘K: the link sheet (web / file / `x-arbor://`), applied to every
