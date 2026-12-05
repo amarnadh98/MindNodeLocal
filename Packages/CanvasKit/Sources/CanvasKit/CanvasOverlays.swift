@@ -28,7 +28,10 @@ public final class CanvasOverlays {
     /// The ids that stay fully opaque; nil when nothing is dimmed.
     private var dimmingIDs: Set<String>?
     private var matchRings: [String: CAShapeLayer] = [:]
-    private var currentRing: CAShapeLayer?  // MARK: state (host + test introspection)
+    private var currentRing: CAShapeLayer?
+    private var dropRing: CAShapeLayer?
+
+    // MARK: state (host + test introspection)
 
     /// True while Focus or Zen dims everything outside its set.
     public var isDimmingActive: Bool { dimmingIDs != nil }
@@ -128,6 +131,34 @@ public final class CanvasOverlays {
         currentHighlightID = nil
     }
 
+    // MARK: external-drop target highlight (SPEC §6.2)
+
+    /// The node under an in-flight external drop, or nil. The ring is
+    /// pure view state: dropping a file must not move the selection.
+    public private(set) var dropHighlightID: String?
+
+    /// Rings the node an external drag would land on (nil clears it).
+    public func showDropHighlight(_ canvas: CanvasView, id: String?) {
+        guard dropHighlightID != id else { return }
+        clearDropHighlight()
+        guard let id, let node = canvas.scene?.nodes[id] else { return }
+        let camera = canvas.camera
+        let ring = makeRing(node: node, camera: camera, name: "arbor-drop-ring")
+        ring.strokeColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
+        ring.lineWidth = 3 / camera.scale
+        ring.zPosition = 2.7
+        canvas.layerTree.root.addSublayer(ring)
+        dropRing = ring
+        dropHighlightID = id
+    }
+
+    /// Removes the drop-target ring.
+    public func clearDropHighlight() {
+        dropRing?.removeFromSuperlayer()
+        dropRing = nil
+        dropHighlightID = nil
+    }
+
     // MARK: sync (called by the one-line CanvasView hooks)
 
     /// After a scene application: relayouts moved the node frames, so
@@ -137,6 +168,7 @@ public final class CanvasOverlays {
     public func sceneDidApply(_ canvas: CanvasView) {
         guard let scene = canvas.scene else {
             clearFindHighlights()
+            clearDropHighlight()
             return
         }
         var droppedMatchIDs: [String] = []
@@ -160,6 +192,13 @@ public final class CanvasOverlays {
                 currentHighlightID = nil
             }
         }
+        if let dropID = dropHighlightID {
+            if let node = scene.nodes[dropID], let ring = dropRing {
+                ring.path = CanvasLayerTree.ringPath(node: node)
+            } else {
+                clearDropHighlight()
+            }
+        }
         writeLayerOpacities(canvas, animated: false)
     }
 
@@ -175,6 +214,10 @@ public final class CanvasOverlays {
         if let ring = currentRing {
             ring.transform = CanvasLayerTree.modelSpaceTransform(for: camera)
             ring.lineWidth = 3.5 / camera.scale
+        }
+        if let ring = dropRing {
+            ring.transform = CanvasLayerTree.modelSpaceTransform(for: camera)
+            ring.lineWidth = 3 / camera.scale
         }
         writeLayerOpacities(canvas, animated: false)
     }

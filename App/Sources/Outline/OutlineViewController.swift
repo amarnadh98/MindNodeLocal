@@ -102,7 +102,7 @@ final class OutlineViewController: NSViewController {
         outlineView.usesAlternatingRowBackgroundColors = true
         outlineView.indentationPerLevel = Self.indentPerLevel
         outlineView.selectionHighlightStyle = .regular
-        outlineView.registerForDraggedTypes([OutlineDataSource.rowType])
+        outlineView.registerForDraggedTypes([OutlineDataSource.rowType] + CanvasView.dropTypes)
         outlineView.draggingDestinationFeedbackStyle = .regular
 
         scroll.documentView = outlineView
