@@ -56,6 +56,10 @@ struct InspectorLayoutTab: View {
         (LayoutStructure.orgDown.rawValue, "Org Chart, Down"),
         (LayoutStructure.orgUp.rawValue, "Org Chart, Up"),
         (LayoutStructure.logicChartRight.rawValue, "Logic Chart, Right"),
+        (LayoutStructure.radial.rawValue, "Radial"),
+        (LayoutStructure.treeList.rawValue, "Tree / List"),
+        (LayoutStructure.timeline.rawValue, "Timeline"),
+        (LayoutStructure.fishbone.rawValue, "Fishbone"),
     ]
 
     private var selectedStructure: String? {

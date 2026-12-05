@@ -113,18 +113,24 @@ public enum DropTargetResolver {
         let excluded = excludedIDs(dragged: dragged, model: model)
         let anchors = anchorList(model: model, scene: scene, parent: parent, excluded: excluded)
         guard !anchors.isEmpty else { return nil }
-        let stack = siblingStacking(of: parent, in: scene)
+        let stack = siblingStacking(of: parent, in: scene, model: model)
         let column = sideAnchors(
             anchors: anchors, parentFrame: parentFrame, point: point, stack: stack)
         var band = parentFrame
         for anchor in column { band = band.union(anchor.frame) }
         band = band.insetBy(dx: -siblingBandPad, dy: -siblingBandPad)
         // Along the stacking axis the band is unbounded: any height
-        // beside the column reorders.
-        let inBand =
-            stack == .vertical
-            ? point.x >= band.minX && point.x <= band.maxX
-            : point.y >= band.minY && point.y <= band.maxY
+        // beside the column reorders. Radial siblings wrap the parent,
+        // so every direction from it can reorder.
+        let inBand: Bool
+        switch stack {
+        case .vertical:
+            inBand = point.x >= band.minX && point.x <= band.maxX
+        case .horizontal:
+            inBand = point.y >= band.minY && point.y <= band.maxY
+        case .radial:
+            inBand = true
+        }
         guard inBand else { return nil }
         let slot = slotIndex(
             model: model, scene: scene, parent: parent, point: point, excluded: excluded)
@@ -133,252 +139,6 @@ public enum DropTargetResolver {
                 model: model, scene: scene, parent: parent, index: slot, dragged: dragged)
         else { return nil }
         return .insertBetween(parent: parent, index: slot, line: line)
-    }
-
-    // MARK: hover slots
-
-    /// The axis siblings stack along: mind-map branches run horizontally
-    /// so their siblings stack vertically; org-chart branches run
-    /// vertically so their siblings stack horizontally. A parent with no
-    /// branch in the scene (childless or folded) takes the mind-map
-    /// default.
-    public static func siblingStacking(of parent: String, in scene: CanvasScene) -> SiblingStack {
-        for branch in scene.branches where branch.parentID == parent {
-            return branch.axis == .horizontal ? .vertical : .horizontal
-        }
-        return .vertical
-    }
-
-    /// The slot `point` picks among `parent`'s children: the pre-drop
-    /// index of the first child the cursor precedes along the stacking
-    /// axis, appending when it follows them all. Anchors skip invisible
-    /// and dragged children; a balanced root anchors on the cursor's side.
-    static func slotIndex(
-        model: MapModel,
-        scene: CanvasScene,
-        parent: String,
-        point: CGPoint,
-        excluded: Set<String>
-    ) -> Int {
-        let children = model.nodes[parent]?.children ?? []
-        let anchors = anchorList(model: model, scene: scene, parent: parent, excluded: excluded)
-        guard !anchors.isEmpty else { return children.count }
-        let stack = siblingStacking(of: parent, in: scene)
-        let candidates = sideAnchors(
-            anchors: anchors, parentFrame: scene.nodes[parent]?.frame, point: point, stack: stack)
-        let anchorCoordinate: (Anchor) -> CGFloat =
-            stack == .vertical ? { $0.frame.midY } : { $0.frame.midX }
-        let cursor = stack == .vertical ? point.y : point.x
-        for anchor in candidates where cursor < anchorCoordinate(anchor) {
-            return anchor.index
-        }
-        return children.count
-    }
-
-    /// The insertion line to draw for landing at `index` under `parent`
-    /// (the `.reparent` placeholder; `.insertBetween` carries its own).
-    /// Nil when there is no corridor to draw in (childless/folded parent).
-    public static func slotLine(
-        model: MapModel,
-        scene: CanvasScene,
-        parent: String,
-        index: Int,
-        dragged: Set<String>
-    ) -> DropLine? {
-        let children = model.nodes[parent]?.children ?? []
-        let anchors = anchorList(model: model, scene: scene, parent: parent, excluded: dragged)
-        guard let parentFrame = scene.nodes[parent]?.frame, let last = anchors.last else {
-            return nil
-        }
-        let stack = siblingStacking(of: parent, in: scene)
-        let boundary: CGFloat
-        if index < children.count, let later = anchors.first(where: { $0.index == index }) {
-            if let previous = anchors.last(where: { $0.index < index }) {
-                boundary =
-                    stack == .vertical
-                    ? (previous.frame.maxY + later.frame.minY) / 2
-                    : (previous.frame.maxX + later.frame.minX) / 2
-            } else {
-                boundary =
-                    stack == .vertical
-                    ? later.frame.minY - halfSiblingGap
-                    : later.frame.minX - halfSiblingGap
-            }
-        } else {
-            boundary =
-                stack == .vertical
-                ? last.frame.maxY + halfSiblingGap
-                : last.frame.maxX + halfSiblingGap
-        }
-        return insertionLine(parentFrame: parentFrame, anchors: anchors, stack: stack, boundary: boundary)
-    }
-
-    // MARK: sibling anchors
-
-    /// A visible, non-excluded child of a parent, with its pre-drop index.
-    struct Anchor {
-        let id: String
-        let index: Int
-        let frame: CGRect
-    }
-
-    /// The parent's anchor children in model order — which is the
-    /// stacking order of every current layout (each side of a balanced
-    /// root preserves model order top-to-bottom).
-    static func anchorList(
-        model: MapModel, scene: CanvasScene, parent: String, excluded: Set<String>
-    ) -> [Anchor] {
-        var result: [Anchor] = []
-        for (index, childID) in (model.nodes[parent]?.children ?? []).enumerated() {
-            guard let frame = scene.nodes[childID]?.frame, !excluded.contains(childID) else {
-                continue
-            }
-            result.append(Anchor(id: childID, index: index, frame: frame))
-        }
-        return result
-    }
-
-    /// A balanced root fans both sides: anchors stay on the cursor's side
-    /// of the parent. Any other parent (or a one-sided root) keeps all.
-    static func sideAnchors(
-        anchors: [Anchor], parentFrame: CGRect?, point: CGPoint, stack: SiblingStack
-    ) -> [Anchor] {
-        let columns = splitBySide(anchors: anchors, parentFrame: parentFrame, stack: stack)
-        guard columns.count > 1 else { return columns.first ?? anchors }
-        let center = stack == .vertical ? parentFrame?.midX ?? 0 : parentFrame?.midY ?? 0
-        let cursor = stack == .vertical ? point.x : point.y
-        let side = cursor < center ? columns[0] : columns[1]
-        return side.isEmpty ? anchors : side
-    }
-
-    /// Splits anchors into the parent's two sides when it fans both ways
-    /// (a balanced root); otherwise one column.
-    static func splitBySide(
-        anchors: [Anchor], parentFrame: CGRect?, stack: SiblingStack
-    ) -> [[Anchor]] {
-        guard let parentFrame, anchors.count > 1 else { return [anchors] }
-        let coordinate: (CGRect) -> CGFloat = stack == .vertical ? { $0.midX } : { $0.midY }
-        let center = stack == .vertical ? parentFrame.midX : parentFrame.midY
-        let before = anchors.filter { coordinate($0.frame) < center }
-        let after = anchors.filter { coordinate($0.frame) >= center }
-        return before.isEmpty || after.isEmpty ? [anchors] : [before, after]
-    }
-
-    // MARK: gap corridors
-
-    struct GapCandidate {
-        let parent: String
-        let index: Int
-        let line: DropLine
-        let distance: CGFloat
-    }
-
-    /// The gap corridor containing `point`, nearest to it. Corridors of
-    /// nested subtrees can overlap; distance to the insertion line
-    /// resolves the tie, then parent and index for determinism.
-    static func nearestGap(
-        model: MapModel, scene: CanvasScene, point: CGPoint, excluded: Set<String>
-    ) -> GapCandidate? {
-        var best: GapCandidate?
-        for parent in scene.nodes.keys.sorted() {
-            guard let parentFrame = scene.nodes[parent]?.frame else { continue }
-            let anchors = anchorList(
-                model: model, scene: scene, parent: parent, excluded: excluded)
-            guard anchors.count > 1 else { continue }
-            let stack = siblingStacking(of: parent, in: scene)
-            for column in splitBySide(anchors: anchors, parentFrame: parentFrame, stack: stack) {
-                for position in column.indices.dropLast() {
-                    let before = column[position]
-                    let after = column[position + 1]
-                    guard let zone = gapZone(parentFrame: parentFrame, before: before, after: after, stack: stack),
-                        zone.contains(point)
-                    else { continue }
-                    let boundary =
-                        stack == .vertical
-                        ? (before.frame.maxY + after.frame.minY) / 2
-                        : (before.frame.maxX + after.frame.minX) / 2
-                    guard
-                        let line = insertionLine(
-                            parentFrame: parentFrame, anchors: column, stack: stack, boundary: boundary)
-                    else { continue }
-                    let candidate = GapCandidate(
-                        parent: parent, index: after.index, line: line,
-                        distance: distance(from: point, to: line))
-                    if let current = best {
-                        let currentKey = (current.distance, current.parent, current.index)
-                        let candidateKey = (candidate.distance, candidate.parent, candidate.index)
-                        guard candidateKey < currentKey else { continue }
-                    }
-                    best = candidate
-                }
-            }
-        }
-        return best
-    }
-
-    /// The hover-accepting rect between stacked siblings `a` (before) and
-    /// `after`, spanning the branch corridor from the parent's edge to just
-    /// past the children's outer edge.
-    static func gapZone(
-        parentFrame: CGRect, before: Anchor, after: Anchor, stack: SiblingStack
-    ) -> CGRect? {
-        switch stack {
-        case .vertical:
-            let childrenRight = before.frame.midX >= parentFrame.midX
-            let xMin =
-                childrenRight
-                ? parentFrame.maxX
-                : min(before.frame.minX, after.frame.minX) - corridorPad
-            let xMax =
-                childrenRight
-                ? max(before.frame.maxX, after.frame.maxX) + corridorPad
-                : parentFrame.minX
-            return validRect(xMin: xMin, yMin: before.frame.maxY, xMax: xMax, yMax: after.frame.minY)
-        case .horizontal:
-            let childrenBelow = before.frame.midY >= parentFrame.midY
-            let yMin =
-                childrenBelow
-                ? parentFrame.maxY
-                : min(before.frame.minY, after.frame.minY) - corridorPad
-            let yMax =
-                childrenBelow
-                ? max(before.frame.maxY, after.frame.maxY) + corridorPad
-                : parentFrame.minY
-            return validRect(xMin: before.frame.maxX, yMin: yMin, xMax: after.frame.minX, yMax: yMax)
-        }
-    }
-
-    /// The insertion-line segment at stacking coordinate `boundary`,
-    /// spanning the corridor from the parent's edge to the children
-    /// column's inner edge.
-    static func insertionLine(
-        parentFrame: CGRect, anchors: [Anchor], stack: SiblingStack, boundary: CGFloat
-    ) -> DropLine? {
-        guard let first = anchors.first, let last = anchors.last else { return nil }
-        switch stack {
-        case .vertical:
-            let childrenRight = first.frame.midX >= parentFrame.midX
-            let parentEdge = childrenRight ? parentFrame.maxX : parentFrame.minX
-            let innerEdge =
-                childrenRight
-                ? min(first.frame.minX, last.frame.minX)
-                : max(first.frame.maxX, last.frame.maxX)
-            guard parentEdge != innerEdge else { return nil }
-            return DropLine(
-                start: CGPoint(x: parentEdge, y: boundary),
-                end: CGPoint(x: innerEdge, y: boundary))
-        case .horizontal:
-            let childrenBelow = first.frame.midY >= parentFrame.midY
-            let parentEdge = childrenBelow ? parentFrame.maxY : parentFrame.minY
-            let innerEdge =
-                childrenBelow
-                ? min(first.frame.minY, last.frame.minY)
-                : max(first.frame.maxY, last.frame.maxY)
-            guard parentEdge != innerEdge else { return nil }
-            return DropLine(
-                start: CGPoint(x: boundary, y: parentEdge),
-                end: CGPoint(x: boundary, y: innerEdge))
-        }
     }
 
     // MARK: geometry helpers
@@ -439,6 +199,9 @@ public enum DropTargetResolver {
 public enum SiblingStack {
     case vertical
     case horizontal
+    /// Children fan around the parent; their order is the clockwise
+    /// angle around it (`RadialLayout`).
+    case radial
 }
 
 // MARK: - commands
@@ -472,14 +235,23 @@ public enum DragCommands {
 
     /// The dragged ids in their landing order under `parent`: along the
     /// parent's sibling stacking axis so a multi-drag keeps its visual
-    /// order (ids without frames sort last, then by id).
+    /// order (radial children go clockwise around the parent), ids
+    /// without frames sort last, then by id.
     public static func orderedByStacking(
-        _ ids: [String], in scene: CanvasScene, parent: String
+        _ ids: [String], in scene: CanvasScene, parent: String, model: MapModel
     ) -> [String] {
-        let stack = DropTargetResolver.siblingStacking(of: parent, in: scene)
+        let stack = DropTargetResolver.siblingStacking(of: parent, in: scene, model: model)
+        let center = scene.nodes[parent].map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
         func coordinate(_ id: String) -> CGFloat {
             guard let frame = scene.nodes[id]?.frame else { return .greatestFiniteMagnitude }
-            return stack == .vertical ? frame.midY : frame.midX
+            switch stack {
+            case .vertical: return frame.midY
+            case .horizontal: return frame.midX
+            case .radial:
+                guard let center else { return .greatestFiniteMagnitude }
+                return DropTargetResolver.radialAngle(
+                    of: CGPoint(x: frame.midX, y: frame.midY), around: center)
+            }
         }
         return ids.sorted { coordinate($0) == coordinate($1) ? $0 < $1 : coordinate($0) < coordinate($1) }
     }

@@ -34,6 +34,17 @@ public enum LayoutStructure: String, Sendable {
     /// F-LAY-4: children to the right, every level aligned at a shared
     /// left edge — a compact horizontal outline.
     case logicChartRight = "logic.right"
+    /// F-LAY-5: children spread around 360° in wedges proportional to
+    /// their subtree's leaf count.
+    case radial = "radial"
+    /// F-LAY-6: a vertical indented outline (`x = depth × indent`).
+    case treeList = "tree.list"
+    /// F-LAY-7: a horizontal spine with level-1 milestones alternating
+    /// above and below it.
+    case timeline = "timeline"
+    /// F-LAY-8: head = root, ribs alternating at ±60°, descendants as
+    /// horizontal bones.
+    case fishbone = "fishbone"
 }
 
 /// Layouts are in canvas space: the root's frame origin is `(0, 0)`, `x`
@@ -57,6 +68,14 @@ public enum TreeLayout {
             OrgLayout.layout(root: root, spacing: spacing, mirror: true)
         case .logicChartRight:
             LogicLayout.layout(root: root, spacing: spacing)
+        case .radial:
+            RadialLayout.layout(root: root, spacing: spacing)
+        case .treeList:
+            TreeListLayout.layout(root: root, spacing: spacing)
+        case .timeline:
+            TimelineLayout.layout(root: root, spacing: spacing)
+        case .fishbone:
+            FishboneLayout.layout(root: root, spacing: spacing)
         }
     }
 }

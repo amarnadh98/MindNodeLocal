@@ -272,7 +272,8 @@ extension CanvasView {
         // lands (F-STY-2/F-STY-3).
         switch session.target {
         case .reparent(let parent, let slot):
-            let ordered = DragCommands.orderedByStacking(session.dragged, in: scene, parent: parent)
+            let ordered = DragCommands.orderedByStacking(
+                session.dragged, in: scene, parent: parent, model: model)
             return DragCommands.reparent(model: model, dragged: ordered, parent: parent, slot: slot)
         case .insertBetween(let parent, let index, _):
             // ADR-0032: a plain drag of roots never inserts between
@@ -281,7 +282,8 @@ extension CanvasView {
                 return DragCommands.offsets(
                     model: model, dragged: session.dragged, delta: session.deltaModel)
             }
-            let ordered = DragCommands.orderedByStacking(session.dragged, in: scene, parent: parent)
+            let ordered = DragCommands.orderedByStacking(
+                session.dragged, in: scene, parent: parent, model: model)
             return DragCommands.reparent(model: model, dragged: ordered, parent: parent, slot: index)
         case .newRoot, .none:
             // ADR-0032: a plain drag of the ROOT moves the whole map —
