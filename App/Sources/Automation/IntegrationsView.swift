@@ -109,7 +109,8 @@ struct IntegrationsView: View {
                         .disabled(model.inboxName == nil)
                 }
                 Text(
-                    "\"Add Selection to Arbor Inbox\" appends the selected text under an Inbox node in this document."
+                    "\"Add Selection to Arbor Inbox\" and the Share extension's \"Inbox map\" destination "
+                        + "append under an Inbox node in this document."
                 )
                 .font(.callout)
                 .foregroundStyle(.secondary)

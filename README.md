@@ -20,6 +20,7 @@ A free, native macOS mind-mapping app for thinking, presenting and learning. It 
 - **Study:** FSRS flashcards straight from your branches, a recall mode on the canvas, and a mastery heatmap.
 - **AI:** on-device Apple Intelligence, or bring your own API key. Off by default.
 - **Import and export:** OPML, Markdown, plain text outlines, FreeMind, XMind, MindNode import; PDF, PNG, SVG and more out.
+- **Capture:** Quick Entry from any app, the Share extension (text, links and images → a new map or the Inbox), and the Services menu.
 - **System integration:** Spotlight, Quick Look, print, drag-and-drop everything.
 - **In-app updates:** Sparkle, strictly opt-in (see Privacy).
 
@@ -40,7 +41,7 @@ What happens on first launch depends on how the release was signed:
   xattr -dr com.apple.quarantine /Applications/Arbor.app
   ```
 
-  On ad-hoc builds the Keychain may prompt again after each update, and some extensions (Quick Look, Spotlight) may not register.
+  On ad-hoc builds the Keychain may prompt again after each update, and some extensions (Quick Look, Spotlight, Share) may not register.
 
 ## Build from source
 

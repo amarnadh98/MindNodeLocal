@@ -68,6 +68,42 @@ database, not to a build directory, so verification has two stages.
    `pluginkit -a /path/to/Arbor.app` and `qlmanage -r` (reset the QL
    daemon cache) so the system rescans.
 
+## Share extension (F-INT-6, ADR-0044)
+
+The `ShareExtension` target (bundle `com.<prefix>.arbor.ShareExtension`)
+appears in the system share menu for selected text, a web URL/page and
+one image:
+
+| Input | Extension → app |
+|---|---|
+| Text (Safari selection, Notes) | parsed by the same outline importer as a paste |
+| Web URL / page | stored as the node's link (F-CNT-4); the page is never fetched (SPEC §12) |
+| Image (Finder, Photos) | downscaled to 2048 px, converted to PNG, stored content-addressed |
+
+The sheet chooses **New map** or **Inbox map** and an optional title.
+The extension never edits a document: it puts one versioned payload on
+the session-scoped named pasteboard `com.arbor.share` and opens
+`x-arbor://capture?id=<id>`. The app applies it through `MapStore`
+(open document, one undo step) or one atomic headless write (closed
+document). An app group is deliberately not used — ad-hoc signed builds
+(SPEC §13 B) are denied writes to the group container.
+
+To verify registration and the flow:
+
+```sh
+pluginkit -m -p com.apple.share-services | grep arbor
+pluginkit -a /path/to/Arbor.app        # after replacing an install
+```
+
+Then use **Share ▸ Arbor** from Safari (a page or a selection), Notes
+(selected text) and Finder (an image). With an ad-hoc debug build the
+extension may not register — the same honest limitation as Quick Look and
+Spotlight below — so the CI-able proof is the pair of test layers:
+`MapAutomation.ShareCaptureTests` (payload → model/command, envelope
+version/size rules) and the hosted `ShareExtensionTests` (the real
+transfer pasteboard → `x-arbor://capture` → a new map, an image asset,
+or a one-undo-step Inbox append).
+
 ## Honest status on this machine (ad-hoc signing)
 
 This slice was developed under the local ad-hoc / debug signing, exactly
