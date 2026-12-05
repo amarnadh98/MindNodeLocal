@@ -58,6 +58,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// persists (F-CAN-8); injectable so tests don't wait a real second.
     var viewStateSaveDelay: Duration = .seconds(1)
 
+    /// F-TSK-3: the clock the due chips and recurrence read. Injectable
+    /// so hosted tests pin the day instead of depending on the wall
+    /// clock near midnight; the day-boundary notifications rebuild the
+    /// scene against a fresh value (DocumentWindowController+DayBoundary).
+    var currentDate: () -> Date = { Date() }
+
     // MARK: F-FOC wiring (find, focus, zen, quick open)
     // The coordinator owns all F-FOC state; the hooks below are the
     // only touch points in this shared file. See
@@ -144,6 +150,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             // camera.
             self?.contextualBar.reposition()
         }
+        canvas.onRelationSelectionChange = { [weak self] in
+            // F-STY-2: a connection/boundary selection drives the
+            // inspector's context-aware Style tab.
+            self?.inspector.refresh()
+            self?.documentToolbar?.validateVisibleItems()
+        }
         canvas.onSelectionChange = { [weak self] ids in
             self?.canvasSelectionDidChange(ids)
             // The inspector's snapshot follows the selection.
@@ -206,12 +218,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         setupAccessibility()
         // M3: notes/links/tasks/tags closures (DocumentWindowController+Content).
         setupContent()
+        // F-TSK-3: midnight/clock-change/wake rebuild the due chips.
+        observeDayBoundaryChanges()
         // F-REL: connection interactions and the relation accessibility
         // hooks route through the same store paths as the menus.
         installRelationHandlers()
         // M3 media: images, markers, attachments, sources, filters
         // (DocumentWindowController+Media + MediaCoordinator).
         mediaCoordinator.attach(self)
+        installExternalDrop()
         // §4.1/§7.1 chrome: the customizable toolbar and the minimap.
         installChrome()
     }
@@ -392,7 +407,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             showsTagPills: showsTagPills,
             prunedIDs: mediaCoordinator.prunedIDs(model: model),
             editingTitle: editingDraftTitle,
-            theme: ThemeCatalog.shared.theme(for: model))
+            theme: ThemeCatalog.shared.theme(for: model),
+            now: currentDate())
         canvas.scene = scene
         // F-CAN-6: the minimap mirrors the rebuilt scene (its cached
         // image re-renders here, on scene change only).
@@ -428,7 +444,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             spacing: effectiveLayoutSpacing,
             dirty: [id],
             editingTitle: editingDraftTitle,
-            theme: ThemeCatalog.shared.theme(for: model))
+            theme: ThemeCatalog.shared.theme(for: model),
+            now: currentDate())
         canvas.scene = scene
         canvas.dragModel = model
     }
@@ -473,7 +490,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 spacing: effectiveLayoutSpacing,
                 dirty: dirty,
                 editingTitle: editingDraftTitle,
-                theme: ThemeCatalog.shared.theme(for: model))
+                theme: ThemeCatalog.shared.theme(for: model),
+                now: currentDate())
             canvas.scene = scene
             // F-CAN-6: the minimap mirrors the rebuilt scene here too —
             // the incremental path also moves frames (a drag, a root
@@ -485,6 +503,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             updateScene(preserveCamera: true)
         }
         canvas.pruneSelection()
+        canvas.pruneBoundarySelection()
         outlineController.reloadPreservingSelection()
         // F-TAG-3: the filter bar's document-driven popups (tags,
         // types, saved filters) follow the change.
@@ -673,6 +692,8 @@ extension DocumentWindowController {
         // F-REL-1: ⌫ on a selected connection deletes the connection,
         // not a node.
         if deleteConnectionSelection() { return }
+        // F-REL-2: the same for a selected boundary's outline.
+        if deleteBoundarySelection() { return }
         guard let store, !canvas.selection.isEmpty else { return }
         let ids = topmostSelectedIDs(in: store.model)
         guard !ids.isEmpty else { return }

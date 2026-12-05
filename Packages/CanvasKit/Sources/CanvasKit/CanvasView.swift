@@ -92,7 +92,10 @@ public final class CanvasView: NSView {
     /// host can persist view state (F-CAN-8, ADR-0005).
     public var onCameraChange: (() -> Void)?
 
-    public private(set) var selection: Set<String> = [] {
+    /// Read-only to hosts (`setSelection` is the mutation surface); the
+    /// module-internal setter lets the selection extension in
+    /// CanvasView+Selection.swift own the exclusivity rules.
+    public internal(set) var selection: Set<String> = [] {
         didSet { accessibilitySelectionDidChange(from: oldValue) }
     }
 
@@ -171,6 +174,10 @@ public final class CanvasView: NSView {
     /// deletes them). The view never mutates the model — the host
     /// performs the commands these interactions request.
     public internal(set) var selectedConnectionIDs: Set<String> = []
+    /// F-REL-2: the selected boundaries (rendered with a halo). A
+    /// boundary is selected by clicking its outline; the node and
+    /// relation selections are exclusive.
+    public internal(set) var selectedBoundaryIDs: Set<String> = []
     /// F-REL-1: the ⌘L source — the next node click makes a connection.
     var pendingConnectionSource: String? {
         didSet { syncSelectionRings() }
@@ -193,6 +200,11 @@ public final class CanvasView: NSView {
     /// commit, handle move, double-click handle reset — F-REL-1); the
     /// host performs it through its `MapStore`.
     public var onMutateConnection: ((MapCommand) -> Void)?
+
+    /// Called whenever the connection or boundary selection changes, so
+    /// the inspector's context-aware Style tab follows it (F-STY-2).
+    /// Node selection has its own `onSelectionChange`.
+    public var onRelationSelectionChange: (() -> Void)?
 
     /// Called when the system appearance changes, so the host can rebuild
     /// the scene for the new variant (dark mode is part of §14.1).
@@ -388,6 +400,14 @@ public final class CanvasView: NSView {
         if handleRelationMouseDown(point, clickCount: event.clickCount) {
             return
         }
+        // A boundary's outline is selectable too (F-REL-2) — after the
+        // connections so an overlapping stroke keeps its priority. A
+        // node frame under the point wins over the boundary: the
+        // boundary's hit band is clamped to its padding, and a click
+        // inside the outline still belongs to the node it covers.
+        if nodeID(at: point) == nil, handleBoundaryMouseDown(point) {
+            return
+        }
         // Double-click: a node edits its title (F-EDT-2); empty canvas
         // creates a floating root at the point (F-CAN-5) instead of
         // rubber-banding.
@@ -434,12 +454,10 @@ public final class CanvasView: NSView {
             return
         }
         if let id = nodeID(at: point) {
-            // Selecting a node clears the connection overlay selection
-            // (the two selections are exclusive, F-REL-1).
-            if !selectedConnectionIDs.isEmpty {
-                selectedConnectionIDs = []
-                syncRelationRasters()
-            }
+            // Selecting a node clears the connection and boundary
+            // overlay selections (the selections are exclusive,
+            // F-REL-1/2).
+            clearRelationSelection()
             if event.modifierFlags.contains(.command) {
                 if selection.contains(id) {
                     selection.remove(id)
@@ -469,10 +487,7 @@ public final class CanvasView: NSView {
                 selection = []
                 onSelectionChange?(selection)
                 syncSelectionRings()
-                if !selectedConnectionIDs.isEmpty {
-                    selectedConnectionIDs = []
-                    syncRelationRasters()
-                }
+                clearRelationSelection()
             }
         }
         needsDisplay = true
@@ -532,6 +547,9 @@ public final class CanvasView: NSView {
         } else {
             selection = hits
         }
+        if !selection.isEmpty {
+            clearRelationSelection()
+        }
         onSelectionChange?(selection)
         syncSelectionRings()
     }
@@ -566,44 +584,6 @@ extension CanvasView {
 
     @objc public func zoomToSelectionAction(_ sender: Any?) {
         zoomToSelection()
-    }
-}
-
-/// Selection maintenance for the editing loop (F-CAN-4: the selection
-/// stays valid after every model change).
-extension CanvasView {
-    /// F-STD-6: replaces the mastery overlay's marks (nil hides it).
-    /// Pure view state — never touches the model or the change count —
-    /// and cheap: the layer tree draws marks over the existing scene.
-    public func setMasteryMarks(_ marks: [String: MasteryMark]?) {
-        layerTree.masteryMarks = marks
-        guard let scene else { return }
-        layerTree.mastery.update(marks, scene: scene, camera: camera)
-    }
-
-    /// Sets the selection, dropping ids that no longer exist in the
-    /// scene (deleted nodes, descendants of newly folded nodes).
-    public func setSelection(_ ids: Set<String>) {
-        selection = ids.filter { scene?.nodes[$0] != nil }
-        syncSelectionRings()
-        needsDisplay = true
-        onSelectionChange?(selection)
-    }
-
-    /// Drops selection ids that fell out of the scene in a rebuild.
-    public func pruneSelection() {
-        let valid = selection.filter { scene?.nodes[$0] != nil }
-        guard valid != selection else { return }
-        selection = valid
-        syncSelectionRings()
-        needsDisplay = true
-        onSelectionChange?(selection)
-    }
-
-    /// True when `id` renders left of its root — its incoming branch
-    /// heads left — so promote/demote mirror there (F-EDT-6).
-    public func isOnLeftSide(_ id: String) -> Bool {
-        scene?.branches.contains { $0.childID == id && $0.direction == .left } ?? false
     }
 }
 

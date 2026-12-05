@@ -104,7 +104,8 @@ extension CanvasLayerTree {
             }
         }
         for boundary in scene.boundaries where expanded.intersects(boundary.bounds) {
-            visible[boundary.id] = RelationOverlay.boundary(boundary)
+            visible[boundary.id] = RelationOverlay.boundary(
+                boundary, selected: selectedBoundaries.contains(boundary.id))
             order.append(boundary.id)
         }
         for summary in scene.summaries where expanded.intersects(summary.bounds) {

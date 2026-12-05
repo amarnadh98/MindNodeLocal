@@ -21,7 +21,7 @@ A free, native macOS mind-mapping app for thinking, presenting and learning. It 
 - **AI:** on-device Apple Intelligence, or bring your own API key. Off by default.
 - **Import and export:** OPML, Markdown, plain text outlines, FreeMind, XMind, MindNode import; PDF, PNG, SVG and more out.
 - **Capture:** Quick Entry from any app, the Share extension (text, links and images → a new map or the Inbox), and the Services menu.
-- **System integration:** Spotlight, Quick Look, print, drag-and-drop everything.
+- **System integration:** Spotlight, Quick Look, print, and drag-and-drop for text, Markdown, OPML, URLs, images and files — on the canvas and the outline.
 - **In-app updates:** Sparkle, strictly opt-in (see Privacy).
 
 ## Requirements

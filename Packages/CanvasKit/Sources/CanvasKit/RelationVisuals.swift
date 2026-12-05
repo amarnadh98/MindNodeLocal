@@ -8,13 +8,13 @@ import MapRender
 /// braces share one pooled layer type and one culling path.
 enum RelationOverlay {
     case connection(SceneConnection, selected: Bool)
-    case boundary(SceneBoundary)
+    case boundary(SceneBoundary, selected: Bool)
     case summary(SceneSummary)
 
     var id: String {
         switch self {
         case .connection(let connection, _): connection.id
-        case .boundary(let boundary): boundary.id
+        case .boundary(let boundary, _): boundary.id
         case .summary(let summary): summary.id
         }
     }
@@ -23,7 +23,7 @@ enum RelationOverlay {
     var bounds: CGRect {
         switch self {
         case .connection(let connection, _): connection.bounds
-        case .boundary(let boundary): boundary.bounds
+        case .boundary(let boundary, _): boundary.bounds
         case .summary(let summary): summary.bounds
         }
     }
@@ -46,7 +46,9 @@ enum RelationOverlay {
 enum RelationVisuals {
     /// The boundary visual (`RelationRenderer` needs no measurer for
     /// boundaries — the title center is pre-measured in the scene).
-    static func boundaryVisual(_ boundary: SceneBoundary) -> BoundaryVisual {
+    static func boundaryVisual(
+        _ boundary: SceneBoundary, selected: Bool = false, halo: CGColor = CGColor(gray: 0, alpha: 1)
+    ) -> BoundaryVisual {
         BoundaryVisual(
             id: boundary.id,
             outline: boundary.outline,
@@ -58,7 +60,8 @@ enum RelationVisuals {
             title: boundary.title,
             titleCenter: boundary.titleCenter,
             titleColor: boundary.style.stroke,
-            titleFont: RelationRenderer.boundaryTitleFont)
+            titleFont: RelationRenderer.boundaryTitleFont,
+            selectionHalo: selected ? halo : nil)
     }
 
     /// The summary brace visual.
@@ -129,20 +132,9 @@ enum RelationVisuals {
                     labelColor: connection.style.color,
                     labelFont: RelationRenderer.connectionLabelFont,
                     selectionHalo: selected ? halo : nil))
-        case .boundary(let boundary):
+        case .boundary(let boundary, let selected):
             return .boundary(
-                BoundaryVisual(
-                    id: boundary.id,
-                    outline: boundary.outline,
-                    bounds: boundary.bounds,
-                    fillColor: boundary.style.fill,
-                    strokeColor: boundary.style.stroke,
-                    lineWidth: boundary.style.lineWidth,
-                    dash: boundary.style.dash,
-                    title: boundary.title,
-                    titleCenter: boundary.titleCenter,
-                    titleColor: boundary.style.stroke,
-                    titleFont: RelationRenderer.boundaryTitleFont))
+                boundaryVisual(boundary, selected: selected, halo: halo))
         case .summary(let summary):
             return .summary(
                 SummaryVisual(
@@ -208,8 +200,11 @@ enum RelationRasterKey {
                 && left.style.width == right.style.width && left.style.dash == right.style.dash
                 && left.style.arrowheads == right.style.arrowheads
                 && SceneDiffer.sameColor(left.style.color, right.style.color)
-        case (.boundary(let left), .boundary(let right)):
-            return left.title == right.title && left.bounds == right.bounds
+        case (
+            .boundary(let left, let leftSelected), .boundary(let right, let rightSelected)
+        ):
+            return leftSelected == rightSelected
+                && left.title == right.title && left.bounds == right.bounds
                 && left.memberIDs == right.memberIDs
                 && left.style.lineWidth == right.style.lineWidth
                 && left.style.dash == right.style.dash

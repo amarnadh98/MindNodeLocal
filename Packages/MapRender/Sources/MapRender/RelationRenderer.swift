@@ -75,6 +75,9 @@ public struct BoundaryVisual {
     public let titleCenter: CGPoint
     public let titleColor: CGColor
     public let titleFont: FontSpec
+    /// When non-nil the boundary renders with a selection halo in this
+    /// color under its stroke (F-REL-2's selectability).
+    public let selectionHalo: CGColor?
 
     public init(
         id: String,
@@ -87,7 +90,8 @@ public struct BoundaryVisual {
         title: String?,
         titleCenter: CGPoint,
         titleColor: CGColor,
-        titleFont: FontSpec
+        titleFont: FontSpec,
+        selectionHalo: CGColor? = nil
     ) {
         self.id = id
         self.outline = outline
@@ -100,6 +104,7 @@ public struct BoundaryVisual {
         self.titleCenter = titleCenter
         self.titleColor = titleColor
         self.titleFont = titleFont
+        self.selectionHalo = selectionHalo
     }
 }
 
@@ -197,6 +202,15 @@ public enum RelationRenderer {
         context.setFillColor(boundary.fillColor)
         context.addPath(boundary.outline)
         context.fillPath()
+
+        if let halo = boundary.selectionHalo {
+            context.setStrokeColor(halo)
+            context.setLineWidth(boundary.lineWidth + 2)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.addPath(boundary.outline)
+            context.strokePath()
+        }
 
         context.setStrokeColor(boundary.strokeColor)
         context.setLineWidth(boundary.lineWidth)
