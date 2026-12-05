@@ -29,6 +29,9 @@ final class LibraryCoordinator {
             await service.startWatching(eventSource: FSEventsPackageEventSource())
         }
         observeDocumentSaves()
+        // F-REL-5: cross-map links resolve their docID through this
+        // index, and "Linked From" queries its backlinks.
+        ExternalLinkRouter.shared.library = self
     }
 
     /// The index is disposable (F-LIB-3): if it won't open, delete it
@@ -82,5 +85,20 @@ final class LibraryCoordinator {
             let service = self?.service
             Task { await service?.handleDocumentSaved(at: url) }
         }
+    }
+}
+
+// MARK: cross-map links (F-REL-5)
+
+extension LibraryCoordinator: LinkIndexProviding {
+    /// The index's record for one docID, nil until the package has been
+    /// seen (opened/saved, watched or scanned).
+    func indexedEntry(docID: String) async -> LibraryEntry? {
+        try? await service.database.entry(docID: docID)
+    }
+
+    /// Every indexed link pointing at this node, newest source first.
+    func indexedBacklinks(docID: String, nodeID: String) async -> [Backlink] {
+        (try? await service.database.backlinks(toDocID: docID, nodeID: nodeID)) ?? []
     }
 }

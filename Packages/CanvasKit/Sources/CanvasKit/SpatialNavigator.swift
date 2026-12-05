@@ -66,6 +66,23 @@ public enum SpatialNavigator {
         let outgoing = scene.branches.filter { $0.parentID == id }
         let incoming = scene.branches.first { $0.childID == id }
 
+        // Structure-specific arrow semantics, where the generic
+        // branch-direction rules read wrong: a tree/list outline walks
+        // rows with ↑/↓ and parents/children with ←/→, and a timeline or
+        // fishbone steps between level-1 milestones/ribs along the spine
+        // instead of folding every ← back to the head.
+        let structure = StructureContext.structure(of: id, in: model)
+        if structure == .treeList {
+            return treeListTarget(
+                from: id, direction: direction, scene: scene, model: model)
+        }
+        if structure == .timeline || structure == .fishbone,
+            let step = spineSibling(
+                from: id, direction: direction, scene: scene, model: model)
+        {
+            return step
+        }
+
         // Dive: the pressed direction follows branches leaving on that
         // side (mind map →/←, org chart ↓/↑).
         let outward = outwardBranchDirection(of: direction)
@@ -116,6 +133,58 @@ public enum SpatialNavigator {
         var result = selection
         result.insert(target)
         return result
+    }
+
+    // MARK: structure-specific steps
+
+    /// Tree/list (F-LAY-6) is a vertical outline: ↑/↓ walk the visible
+    /// rows in document order, ← climbs to the parent and → descends to
+    /// the first visible child. No geometry fallback — the outline's
+    /// rows are not a spatial grid, so a fallback would jump columns.
+    private static func treeListTarget(
+        from id: String, direction: Direction, scene: CanvasScene, model: MapModel
+    ) -> String? {
+        switch direction {
+        case .left:
+            return model.nodes[id]?.parent
+        case .right:
+            return (model.nodes[id]?.children ?? []).first { scene.nodes[$0] != nil }
+        case .up, .down:
+            let rows = scene.nodes.values.sorted {
+                $0.frame.minY == $1.frame.minY
+                    ? $0.frame.minX < $1.frame.minX
+                    : $0.frame.minY < $1.frame.minY
+            }
+            guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+            let step = direction == .up ? index - 1 : index + 1
+            return rows.indices.contains(step) ? rows[step].id : nil
+        }
+    }
+
+    /// Timeline/fishbone level-1 siblings run left to right along the
+    /// spine, so ←/→ step between them; ← past the first one returns to
+    /// the head. Deeper nodes (and ↑/↓ anywhere) fall through to the
+    /// generic branch rules, which already follow those subtrees.
+    private static func spineSibling(
+        from id: String, direction: Direction, scene: CanvasScene, model: MapModel
+    ) -> String? {
+        guard direction == .left || direction == .right,
+            let parentID = model.nodes[id]?.parent,
+            StructureContext.isRoot(parentID, in: model)
+        else { return nil }
+        let siblings = (model.nodes[parentID]?.children ?? [])
+            .filter { scene.nodes[$0] != nil }
+            .sorted { lhs, rhs in
+                let left = scene.nodes[lhs]?.frame.midX ?? 0
+                let right = scene.nodes[rhs]?.frame.midX ?? 0
+                return left == right ? lhs < rhs : left < right
+            }
+        guard let index = siblings.firstIndex(of: id) else { return nil }
+        let target = direction == .left ? index - 1 : index + 1
+        if siblings.indices.contains(target) {
+            return siblings[target]
+        }
+        return direction == .left ? parentID : nil
     }
 
     // MARK: roots

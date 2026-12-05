@@ -5,43 +5,49 @@ import MapCore
 import MapRender
 import SwiftUI
 
-/// The inspector pane (SPEC §4.1, F-STY-2/3/4/6/7/8, F-LAY-12): a
-/// trailing, inspector-style split item hosting SwiftUI (allowed for
-/// the inspector per the stack rules), hidden by default with its
-/// visibility persisted in `DocumentPreferences`. It owns no model
-/// state — every mutation routes through the host document's
+/// The document's trailing split panes (SPEC §4.1, F-STY-2/3/4/6/7/8,
+/// F-LAY-12, F-CNT-1): the inspector and the persistent Notes sidebar
+/// share ONE `NSSplitViewController`, hidden by default with each
+/// visibility persisted in `DocumentPreferences`. The panes own no
+/// model state — every mutation routes through the host document's
 /// `MapStore` as one `MapCommand` (one undo step), and hover previews
 /// are view-only.
 ///
-/// Window integration: the pane installs lazily — a window without it
-/// keeps `window.contentView` exactly as the view modes built it (map,
-/// outline, side-by-side); toggling wraps the CURRENT main view as the
-/// split's main item, so ⌘1/⌘2/⌘3 keep working through the host's
-/// `setMainContentView` and the canvas instance never rebuilds.
+/// Window integration: the split installs lazily — a window without a
+/// pane keeps `window.contentView` exactly as the view modes built it
+/// (map, outline, side-by-side); toggling wraps the CURRENT main view
+/// as the split's main item, so ⌘1/⌘2/⌘3 keep working through the
+/// host's `setMainContentView` and the canvas instance never rebuilds.
+/// Either pane may be toggled independently while the other stays.
 @MainActor
 final class InspectorPaneController {
     let model = InspectorModel()
     private var hosting: NSHostingController<InspectorView>?
     private(set) var inspectorItem: NSSplitViewItem?
+    private(set) var notesItem: NSSplitViewItem?
     private(set) var splitController: NSSplitViewController?
     private(set) var mainController: NSViewController?
 
-    /// The window hosting this pane; weak — the window controller owns
-    /// the pane, never the other way around.
+    /// The window hosting these panes; weak — the window controller
+    /// owns the pane, never the other way around.
     weak var host: DocumentWindowController?
 
-    var isInstalled: Bool { splitController != nil }
-    var isVisible: Bool { isInstalled && inspectorItem?.isCollapsed == false }
+    /// The split exists whenever any trailing pane is installed.
+    var hasSplit: Bool { splitController != nil }
+    var isInstalled: Bool { inspectorItem != nil }
+    var isVisible: Bool { inspectorItem?.isCollapsed == false }
+    var hasNotesPane: Bool { notesItem != nil }
+    var isNotesPaneVisible: Bool { notesItem?.isCollapsed == false }
 
-    // MARK: install / removal (SPEC §4.1: Inspector right, hidden by default)
+    // MARK: inspector (SPEC §4.1: right, hidden by default)
 
-    /// ⌥⌘I: shows/hides the pane, persisting the choice. Showing always
-    /// expands the item (the toggle's own semantics — the stored
+    /// ⌥⌘I: shows/hides the inspector, persisting the choice. Showing
+    /// always expands the item (the toggle's own semantics — the stored
     /// preference only decides the window-open state).
     @objc func toggleVisibility() {
         guard let host, let window = host.window else { return }
         if isInstalled {
-            uninstall(from: window)
+            removeInspectorPane()
         } else {
             install(in: window, collapsed: false)
         }
@@ -71,7 +77,22 @@ final class InspectorPaneController {
         host.documentToolbar?.validateVisibleItems()
     }
 
-    private func install(in window: NSWindow, collapsed: Bool) {
+    // MARK: notes sidebar (F-CNT-1)
+
+    // Install/remove live in the extension at the end of this file so
+    // the controller's class body stays reviewable.
+
+    private func removeInspectorPane() {
+        guard let split = splitController, let item = inspectorItem else { return }
+        split.removeSplitViewItem(item)
+        inspectorItem = nil
+        hosting = nil
+        teardownIfEmpty()
+    }
+
+    // MARK: split lifecycle
+
+    private func ensureSplit(in window: NSWindow) {
         guard splitController == nil else { return }
         let main = NSViewController()
         main.view = window.contentView ?? NSView()
@@ -79,6 +100,16 @@ final class InspectorPaneController {
         mainItem.canCollapse = false
         mainItem.holdingPriority = .init(999)
         mainController = main
+
+        let split = NSSplitViewController()
+        split.addSplitViewItem(mainItem)
+        splitController = split
+        window.contentViewController = split
+    }
+
+    private func install(in window: NSWindow, collapsed: Bool) {
+        guard inspectorItem == nil else { return }
+        ensureSplit(in: window)
 
         let content = InspectorView(model: model)
         let hosting = NSHostingController(rootView: content)
@@ -92,29 +123,24 @@ final class InspectorPaneController {
         // its first layout (SPEC §4.1: hidden unless toggled on).
         inspector.isCollapsed = collapsed
         inspectorItem = inspector
-
-        let split = NSSplitViewController()
-        split.addSplitViewItem(mainItem)
-        split.addSplitViewItem(inspector)
-        splitController = split
-        window.contentViewController = split
+        // The inspector belongs immediately next to the main view; the
+        // Notes sidebar, when present, sits beyond it.
+        splitController?.insertSplitViewItem(inspector, at: 1)
     }
 
-    private func uninstall(from window: NSWindow) {
-        guard let split = splitController else { return }
+    private func teardownIfEmpty() {
+        guard splitController != nil, inspectorItem == nil, notesItem == nil else { return }
+        guard let window = host?.window else { return }
         let mainView = mainController?.view
         window.contentViewController = nil
         if let mainView {
             window.contentView = mainView
         }
         splitController = nil
-        inspectorItem = nil
         mainController = nil
-        hosting = nil
-        _ = split
     }
 
-    /// The view-mode swap's landing pad (⌘1/⌘2/⌘3): with the pane
+    /// The view-mode swap's landing pad (⌘1/⌘2/⌘3): with any pane
     /// installed the main item's view changes in place; without it the
     /// host assigns `window.contentView` directly.
     func setMainView(_ view: NSView) {
@@ -350,5 +376,34 @@ final class InspectorPaneController {
             current = parent
         }
         return current
+    }
+}
+
+extension InspectorPaneController {
+    /// Installs the persistent Notes sidebar into the shared split,
+    /// creating the split around the current content view if needed.
+    func installNotesPane(_ viewController: NSViewController, collapsed: Bool) {
+        guard let host, let window = host.window else { return }
+        ensureSplit(in: window)
+        if notesItem == nil {
+            let item = NSSplitViewItem(sidebarWithViewController: viewController)
+            item.minimumThickness = 260
+            item.maximumThickness = 460
+            item.canCollapse = true
+            item.isCollapsed = collapsed
+            notesItem = item
+            splitController?.addSplitViewItem(item)
+        } else {
+            notesItem?.isCollapsed = collapsed
+        }
+    }
+
+    /// Removes the Notes sidebar; restores the plain content view when
+    /// no pane remains.
+    func removeNotesPane() {
+        guard let split = splitController, let item = notesItem else { return }
+        split.removeSplitViewItem(item)
+        notesItem = nil
+        teardownIfEmpty()
     }
 }

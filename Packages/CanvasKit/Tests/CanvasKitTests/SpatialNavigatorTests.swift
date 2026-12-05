@@ -302,3 +302,54 @@ struct ScrollIntoViewTests {
                 camera: camera, viewport: viewport, frame: .null) == camera)
     }
 }
+
+// MARK: the new structures
+
+/// Arrow semantics where the generic branch-direction rules read wrong:
+/// timeline/fishbone level-1 siblings step along the spine, and a
+/// tree/list outline walks rows and columns.
+struct SpatialNavigatorNewStructureTests {
+    @Test func timelineLeftRightStepAlongTheSpine() {
+        let model = branchyModel(rootStructure: "timeline")
+        let scene = buildScene(for: model)
+        // ←/→ step between milestones ordered by x, not back to the head.
+        #expect(navigate(.right, from: "b0", scene: scene, model: model) == "b1")
+        #expect(navigate(.right, from: "b1", scene: scene, model: model) == "b2")
+        #expect(navigate(.left, from: "b2", scene: scene, model: model) == "b1")
+        #expect(navigate(.left, from: "b1", scene: scene, model: model) == "b0")
+        // ← past the first milestone returns to the head.
+        #expect(navigate(.left, from: "b0", scene: scene, model: model) == "root")
+        // Inside a milestone ↑/↓ keep diving and climbing.
+        #expect(navigate(.up, from: "b0", scene: scene, model: model) == "l0")
+        #expect(navigate(.down, from: "l0", scene: scene, model: model) == "b0")
+    }
+
+    @Test func fishboneLeftStepsBetweenRibsInsteadOfJumpingToTheHead() {
+        let model = branchyModel(rootStructure: "fishbone")
+        let scene = buildScene(for: model)
+        #expect(navigate(.right, from: "b0", scene: scene, model: model) == "b1")
+        #expect(navigate(.left, from: "b2", scene: scene, model: model) == "b1")
+        #expect(navigate(.left, from: "b1", scene: scene, model: model) == "b0")
+        #expect(navigate(.left, from: "b0", scene: scene, model: model) == "root")
+        // A bone still climbs to its rib on the way back.
+        #expect(navigate(.left, from: "l2", scene: scene, model: model) == "b2")
+    }
+
+    @Test func treeListArrowsWalkTheOutline() {
+        let model = branchyModel(rootStructure: "tree.list")
+        let scene = buildScene(for: model)
+        // Rows: root, b0, l0, b1, l1, b2, l2 (pre-order).
+        #expect(navigate(.down, from: "root", scene: scene, model: model) == "b0")
+        #expect(navigate(.down, from: "b0", scene: scene, model: model) == "l0")
+        #expect(navigate(.down, from: "l0", scene: scene, model: model) == "b1")
+        #expect(navigate(.up, from: "b1", scene: scene, model: model) == "l0")
+        #expect(navigate(.up, from: "root", scene: scene, model: model) == nil)
+        #expect(navigate(.down, from: "l2", scene: scene, model: model) == nil)
+        // ←/→ are parent/first child, not a spatial guess.
+        #expect(navigate(.left, from: "b1", scene: scene, model: model) == "root")
+        #expect(navigate(.right, from: "root", scene: scene, model: model) == "b0")
+        #expect(navigate(.right, from: "b0", scene: scene, model: model) == "l0")
+        #expect(navigate(.left, from: "l0", scene: scene, model: model) == "b0")
+        #expect(navigate(.right, from: "l0", scene: scene, model: model) == nil)
+    }
+}
