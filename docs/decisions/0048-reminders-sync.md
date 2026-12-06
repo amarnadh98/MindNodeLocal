@@ -73,12 +73,16 @@ asks for another; it never silently creates a replacement list.
 **Switching lists moves the links, it does not strand them.** `enable` notices
 that the stored list identifier changed and marks the next pass `relink`: a
 node whose reminder is not in the new list is re-attached to an unclaimed
-reminder that already carries its deep link (or, failing that, a URL-less
-reminder with the same title) — otherwise the reminder is recreated in the new
-list from the node's content and the node's link is rewritten to the new
-identifier. The old list's reminder is left alone (it is the user's), nothing
-is tombstoned, and no task is unlinked or imported as a duplicate. The same
-"adopt, don't duplicate" rule keeps a re-created list from doubling the map.
+reminder that already carries its deep link, or to the reminder its own stored
+identifier names. Otherwise the pass **moves** the linked reminder into the new
+list — EventKit lets an `EKReminder` change calendars and keeps its
+`calendarItemIdentifier` — so the link, the reminder and its identity all
+survive and nothing is left behind in the old list. Only when the move fails
+(the reminder is gone, or EventKit refuses) is the reminder recreated in the new
+list and the old one deleted, never both. **A reminder is never adopted by
+title**: a URL-less reminder with the same title is somebody else's, and
+binding it would silently join two unrelated items. The same "adopt, don't
+duplicate" rule keeps a re-created list from doubling the map.
 
 New reminders found in the list become children of a configurable **Inbox**
 node. The sheet defaults to creating a level-1 "Inbox" node (one undoable
@@ -222,31 +226,70 @@ document-dirtying loop. The rules that make repeated passes stable:
   `x-arbor://open?doc=…&node=…` names another document (or another node) is
   never merged with this node; the node is unlinked and permanently detached.
   A reminder that names one of this document's nodes is also never imported as
-  a new node, so a stale link cannot duplicate a task.
-- **A duplicated package opens detached.** A copy of a map carries the
-  original's docID, links and sidecar. On open, `MapDocument` detects a live
-  document that already owns that docID, mints a fresh docID, strips every
-  `task.reminderID` and clears the sidecar (sync off, no records); Library ▸
-  Duplicate does the same to the copy on disk (reusing the package wrapper so
-  assets and review logs survive). Turning sync on in the copy is the explicit
-  opt-in that creates fresh reminders — it can never drive the original's.
+  a new node, so a stale link cannot duplicate a task. **A reminder whose link
+  names another document is never imported, adopted or re-tagged either**: the
+  import path skips it and leaves it byte-identical, so the true owner keeps
+  its pair. (Importing it and rewriting its URL to this document made the owner
+  see a foreign link and mark its own node `.foreign` forever — two maps synced
+  to one list destroyed each other.) Document and node ids are compared
+  case-insensitively everywhere; a deep link normalised by another app still
+  names the same document.
+- **A duplicated package opens paused, never re-identified.** A copy of a map
+  carries the original's docID, links and sidecar. Re-identifying whichever copy
+  opened second was silent data loss: the original could lose its identity,
+  breaking F-REL-5 `x-arbor://` cross-document links (#62) and Library
+  backlinks, and dirtying the file for an autosave nobody asked for. Instead,
+  when another live document already owns the docID **and** the copy's sidecar
+  says sync is on, `MapDocument` leaves model, links and sidecar untouched,
+  pauses this document's sync (`.suspended`, menu Sync Now disabled) and shows
+  a banner: *"This map is a copy of another open map — Reminders sync is
+  paused."* Its one button, **Make Independent Copy**, first explains the
+  consequence and then — in one explicit, saved step — mints a fresh docID,
+  strips every `task.reminderID` and clears the sidecar (sync off, no records),
+  marking the document edited so the next save persists it. A copy whose sidecar
+  never opted in is left completely alone: no rewrite, no banner. Library ▸
+  Duplicate still rewrites the copy on disk, because it knows which file is the
+  copy.
+- **The sheet warns about a shared list.** Before starting, the sheet names any
+  other open map that already syncs the chosen list: two maps writing one list
+  overwrite each other's reminders. (Best effort — only an open document's
+  sidecar is authoritative without reading every package.)
 - **An idle pass changes nothing.** A pass with no EventKit write and no map
   change returns a byte-identical sidecar: no `lastSyncAt` bump, no
   document-dirtying autosave. Equal-content pairs only refresh the remembered
-  reminder timestamp when it actually differs. Without this every 700 ms
-  debounce would mark an untouched map edited.
-- **Our own writes do not re-trigger us.** The runner reports how many
-  EventKit writes it performed; the coordinator ignores `EKEventStoreChanged`
-  for a 2 s window after such a commit. A change after the window is another
-  app's edit and syncs normally.
+  reminder timestamp when it actually differs. `changed` is computed from what
+  the pass actually applied — a plan whose changes were all withheld, or whose
+  writes failed, does not dirty the document — while a real sidecar-only change
+  (pruned tombstones, a fresh record) does. Without this every 700 ms debounce
+  would mark an untouched map edited.
+- **Our own writes do not re-trigger us — and never swallow a real edit.** The
+  runner reports how many EventKit writes it performed; the coordinator ignores
+  `EKEventStoreChanged` for a 2 s window after such a commit. A change after the
+  window is another app's edit and syncs normally. A change *inside* the window
+  is not dropped either: the pass is scheduled for the end of the window, so a
+  real edit that happens to land in the echo window is applied, and an actual
+  echo costs one idle pass that writes nothing.
+- **Serialization covers every entry point.** The one-pass-at-a-time flag is set
+  *before* the first suspension point (`readyListID`), so the explicit opt-in,
+  Sync Now, a task edit and EventKit's own notification can never overlap their
+  fetches or create the same reminder twice; a trigger that arrives mid-pass
+  queues exactly one follow-up.
+- **Tombstones expire on open, persisted.** Expired tombstones are pruned on
+  every document open — sync on or off — and the pruned sidecar is written, so
+  a document that was synced once does not carry them forever. Turning sync off
+  also drops the deletion ids recorded during that era.
 
 Regression tests (`RemindersSyncTests` + the stability extension) cover: a
 duplicated task settling after two passes with zero further writes, a foreign
-deep link never driving the reminder, an idle pass leaving the sidecar alone, a
-list switch recreating and re-attaching links, off→on relinking, undo of a
-link repairing itself, an undone paste never deleting a reminder, the delete
-command extraction, the detached-copy reset, one-pass-at-a-time
-serialization, the cached list lookup, and the self-echo guard.
+deep link never driving the reminder, a foreign document's reminder never being
+imported or re-tagged, a copy never stealing the original's reminder, an idle
+pass leaving the sidecar alone, a list switch moving the reminder (and the
+create + delete fallback when the move fails), never adopting a same-titled
+reminder, off→on relinking, undo of a link repairing itself, an undone paste
+never deleting a reminder, the delete-command extraction, the copy pause and its
+explicit "Make Independent Copy" (with an untouched unsynced copy), two racing
+entries creating one reminder, the cached list lookup, the shared-list warning,
+tombstone pruning while sync is off, and the echo guard's window-end pass.
 
 ## Alternatives rejected
 

@@ -101,6 +101,8 @@ final class RemindersSyncCoordinator {
             "Reminders access is denied"
         case .listMissing:
             "The Reminders list no longer exists"
+        case .suspended(let message):
+            message
         case .ready(let lastSync):
             lastSync.map { "Ready · last synced \(Self.timeText($0))" } ?? "Ready"
         case .syncing:
@@ -118,6 +120,11 @@ final class RemindersSyncCoordinator {
     /// syncs immediately when access is already granted; nothing touches
     /// EventKit otherwise.
     func start() {
+        pruneTombstones()
+        guard !isSuspendedForCopy else {
+            status = .suspended(RemindersSyncStatus.copySuspensionText)
+            return
+        }
         guard isEnabled else {
             status = .off
             return
@@ -236,6 +243,10 @@ final class RemindersSyncCoordinator {
             status = .failed("This document is read-only, so it cannot sync.")
             return false
         }
+        guard !isSuspendedForCopy else {
+            status = .suspended(RemindersSyncStatus.copySuspensionText)
+            return false
+        }
         switch backend.authorizationStatus() {
         case .fullAccess:
             break
@@ -298,6 +309,11 @@ final class RemindersSyncCoordinator {
         next.enabled = false
         state = next
         stop()
+        // Deletions recorded while sync was on belong to that era; a
+        // later opt-in must not mirror them into Reminders.
+        pendingUserDeletes.removeAll()
+        pendingRelink = false
+        pendingFollowUp = false
         status = .off
     }
 
@@ -318,26 +334,36 @@ final class RemindersSyncCoordinator {
 
     private func runPass() async {
         guard let document, isEnabled else { return }
+        guard !isSuspendedForCopy else {
+            // The document is a copy of another open map: no pass may
+            // touch this map's or the original's reminders.
+            status = .suspended(RemindersSyncStatus.copySuspensionText)
+            return
+        }
         guard !document.store.isReadOnly else {
             status = .failed("This document is read-only, so it cannot sync.")
             return
         }
+        // Serialize BEFORE the first await: `readyListID` suspends, and a
+        // second entry (enable, Sync Now, a task edit, EventKit's own
+        // notification) that slipped in past the flag would fetch, create
+        // and write the same reminder twice.
         guard !isRunningPass else {
-            // Serialize: a running pass must finish (it writes the model
-            // and the sidecar) before another one starts. One queued
-            // follow-up covers any number of triggers.
+            // A running pass must finish (it writes the model and the
+            // sidecar) before another one starts. One queued follow-up
+            // covers any number of triggers.
             pendingFollowUp = true
             return
         }
-        guard let listID = await readyListID() else { return }
         isRunningPass = true
         defer {
             isRunningPass = false
-            if pendingFollowUp, isEnabled {
+            if pendingFollowUp, isEnabled, !isSuspendedForCopy {
                 pendingFollowUp = false
                 schedule(after: .zero)
             }
         }
+        guard let listID = await readyListID() else { return }
 
         status = .syncing
         do {
@@ -430,12 +456,19 @@ final class RemindersSyncCoordinator {
         backend.onStoreChanged = { [weak self] in
             // EventKit changed outside Arbor (another app, iCloud):
             // debounce exactly like a local edit. Our own writes echo
-            // here too, and rescheduling for them would loop.
+            // here too.
             guard let self else { return }
-            if let written = self.lastOwnWriteAt,
-                self.now().timeIntervalSince(written) < self.selfChangeWindow
-            {
-                return
+            if let written = self.lastOwnWriteAt {
+                let elapsed = self.now().timeIntervalSince(written)
+                if elapsed < self.selfChangeWindow {
+                    // This may be our echo — or a real edit that landed
+                    // inside the window. Never drop it: run one pass when
+                    // the window ends. An echo-only pass finds nothing to
+                    // do and writes nothing, so it cannot re-arm itself.
+                    let remaining = max(0.05, self.selfChangeWindow - elapsed)
+                    self.schedule(after: .milliseconds(Int(remaining * 1_000)))
+                    return
+                }
             }
             self.schedule()
         }
@@ -447,6 +480,43 @@ final class RemindersSyncCoordinator {
 
 @MainActor
 extension RemindersSyncCoordinator {
+    /// True when this package is a copy of another open map (same docID):
+    /// its Reminders sync is paused until the user makes it independent
+    /// (ADR-0048). Nothing is rewritten on open.
+    var isSuspendedForCopy: Bool { document?.isRemindersCopySuspended == true }
+
+    /// Manual Sync Now and its menu validation are off while suspended.
+    var canSyncNow: Bool { isEnabled && !isSuspendedForCopy }
+
+    /// Other open maps that already sync to `listID`, by display name.
+    /// Best effort: an open document's sidecar is the only up-to-date
+    /// source (a closed map's list id would require reading every
+    /// package); two documents writing one list can overwrite each
+    /// other's reminders, so the sheet warns.
+    func otherSyncingDocuments(usingList listID: String) -> [String] {
+        NSDocumentController.shared.documents
+            .compactMap { $0 as? MapDocument }
+            .filter { other in
+                guard other !== document, let state = other.remindersSyncState,
+                    state.enabled, let otherList = state.listIdentifier
+                else { return false }
+                return otherList.caseInsensitiveCompare(listID) == .orderedSame
+            }
+            .map { $0.displayName ?? "Untitled" }
+    }
+
+    /// Drops tombstones older than the lifetime, persisting the pruned
+    /// sidecar. Runs on every open — an idle (or turned-off) document
+    /// must not carry expired tombstones forever (ADR-0048).
+    func pruneTombstones() {
+        guard var next = document?.remindersSyncState, !next.tombstones.isEmpty else { return }
+        let cutoff = now().addingTimeInterval(-ReminderSyncPlanner.tombstoneLifetime)
+        let pruned = next.tombstones.filter { $0.value >= cutoff }
+        guard pruned.count != next.tombstones.count else { return }
+        next.tombstones = pruned
+        state = next
+    }
+
     /// Creates the configured Inbox node as ONE undoable command (the
     /// sheet's default choice). A level-1 child of the first root, or a
     /// root when the map has none.
@@ -470,6 +540,14 @@ extension RemindersSyncCoordinator {
     func presentSheet(over window: NSWindow) {
         let controller = RemindersSyncSheetController(coordinator: self)
         controller.present(over: window)
+    }
+
+    /// The copy was made independent (or the collision went away): run
+    /// the normal lifecycle again with the now-separate identity and a
+    /// detached sidecar (sync stays off until the user opts in again).
+    func resumeAfterCopyResolved() {
+        status = .off
+        start()
     }
 
     private static func timeText(_ date: Date) -> String {

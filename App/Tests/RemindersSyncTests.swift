@@ -20,11 +20,17 @@ final class FakeReminderStore: ReminderStore {
     var itemsByList: [String: Set<String>]?
     /// Suspends the next fetch so a test can hold a pass mid-flight.
     var fetchGate: (() async -> Void)?
+    /// Suspends the next list lookup, so a test can hold two entries at
+    /// the same suspension point and prove they serialize.
+    var listsGate: (() async -> Void)?
+    /// When true a move between lists fails, exercising the fallback.
+    var moveFails = false
     var listsCount = 0
     var activeFetches = 0
     var maxActiveFetches = 0
     var createCount = 0
     var updateCount = 0
+    var moveCount = 0
     var deleteCount = 0
     var fetchCount = 0
     var lastCreatedDraft: ReminderDraft?
@@ -46,6 +52,7 @@ final class FakeReminderStore: ReminderStore {
 
     func lists() async throws -> [ReminderListRef] {
         listsCount += 1
+        if let listsGate { await listsGate() }
         return listRefs
     }
 
@@ -81,7 +88,20 @@ final class FakeReminderStore: ReminderStore {
         return snapshot
     }
 
-    func updateReminder(identifier: String, with draft: ReminderDraft) async throws -> ReminderSnapshot {
+    func updateReminder(
+        identifier: String, with draft: ReminderDraft, listID: String?
+    ) async throws -> ReminderSnapshot {
+        if let listID {
+            moveCount += 1
+            guard !moveFails else { throw FakeStoreError.moveRefused }
+            if var list = itemsByList {
+                for key in Array(list.keys) {
+                    list[key]?.remove(identifier)
+                }
+                list[listID, default: []].insert(identifier)
+                itemsByList = list
+            }
+        }
         let snapshot = makeSnapshot(id: identifier, draft: draft, modified: clock())
         items[identifier] = snapshot
         updateCount += 1
@@ -113,6 +133,10 @@ final class FakeReminderStore: ReminderStore {
             url: draft.url,
             lastModified: modified)
     }
+}
+
+enum FakeStoreError: Error {
+    case moveRefused
 }
 
 final class TestClock {

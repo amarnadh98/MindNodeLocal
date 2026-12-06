@@ -14,9 +14,6 @@ enum ReminderDetachReason: String, Codable, Equatable, Sendable {
     /// The reminder's deep link names another document or another node:
     /// the pair is not ours to drive.
     case foreign
-    /// A copy of the package (duplicate, Save As) that must not share the
-    /// original's reminders.
-    case duplicatedCopy
 }
 
 /// One node's link bookkeeping (F-TSK-4). The durable link itself lives
@@ -159,10 +156,17 @@ enum RemindersSyncStatus: Equatable, Sendable {
     case permissionDenied
     /// Opted in, but the chosen list is gone.
     case listMissing
+    /// This package is a copy of another open map (same docID): sync is
+    /// paused until the user makes it independent (ADR-0048).
+    case suspended(String)
     case ready(lastSync: Date?)
     case syncing
     case synced(at: Date, summary: ReminderSyncSummary)
     case failed(String)
+
+    /// The one wording the banner and the status row share.
+    static let copySuspensionText =
+        "This map is a copy of another open map — Reminders sync is paused."
 }
 
 /// What one pass changed, for the status line and tests.

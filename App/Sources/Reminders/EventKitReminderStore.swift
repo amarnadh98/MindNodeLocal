@@ -111,9 +111,19 @@ final class EventKitReminderStore: ReminderStore {
         return Self.snapshot(reminder)
     }
 
-    func updateReminder(identifier: String, with draft: ReminderDraft) async throws -> ReminderSnapshot {
+    func updateReminder(
+        identifier: String, with draft: ReminderDraft, listID: String?
+    ) async throws -> ReminderSnapshot {
         guard let reminder = eventStore.calendarItem(withIdentifier: identifier) as? EKReminder
         else { throw StoreError.reminderMissing }
+        // Switching lists is a move, not a recreate: EventKit lets a
+        // reminder change calendars, and its identifier survives.
+        if let listID, reminder.calendar?.calendarIdentifier != listID {
+            guard let calendar = calendar(withIdentifier: listID) else {
+                throw StoreError.listMissing
+            }
+            reminder.calendar = calendar
+        }
         Self.apply(draft, to: reminder)
         try eventStore.save(reminder, commit: true)
         return Self.snapshot(reminder)

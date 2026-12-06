@@ -143,4 +143,104 @@ struct MapDocumentTests {
     @Test func testHostDoesNotScheduleAutosaves() {
         #expect(!MapDocument.schedulesAutosaving)
     }
+
+    // MARK: copies of a live map (ADR-0048)
+
+    /// Writes a package with one linked task, and (when `enabled`) an
+    /// opted-in Reminders sidecar.
+    private func writePackage(at url: URL, docID: String, syncEnabled: Bool) throws {
+        var model = MapModel.emptyDocument(docID: docID)
+        var node = Node(id: "ROOT", title: NodeTitle(text: "Ship"))
+        node.task = NodeTask(reminderID: "R1")
+        model.nodes["ROOT"] = node
+        model.roots = ["ROOT"]
+        try ArborPackage.write(model, meta: PackageMeta(docID: docID), to: url)
+        guard syncEnabled else { return }
+        let wrapper = try FileWrapper(url: url, options: [])
+        let sidecar = RemindersSyncState(
+            enabled: true, listIdentifier: "L1", listTitle: "Work",
+            nodes: [
+                "ROOT": ReminderNodeRecord(
+                    reminderID: "R1", lastSyncedAt: Date(), lastReminderModified: Date(),
+                    detached: false)
+            ])
+        ArborPackage.setRemindersSyncData(RemindersSyncCodec.encode(sidecar), in: wrapper)
+        try wrapper.write(to: url, options: .atomic, originalContentsURL: url)
+    }
+
+    private func makeCopy(of originalURL: URL, named name: String) throws -> URL {
+        let copyURL = originalURL.deletingLastPathComponent().appending(path: name)
+        try FileManager.default.copyItem(at: originalURL, to: copyURL)
+        return copyURL
+    }
+
+    /// Opening a second live copy of a synced map used to mint a new docID
+    /// behind the user's back, breaking cross-document links (#62) and
+    /// Library backlinks. It now keeps its identity, pauses sync and
+    /// offers one explicit action.
+    @Test func aCopiedSyncedMapPausesInsteadOfLosingItsIdentity() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "arbor-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let originalURL = directory.appending(path: "Original.arbor")
+        try writePackage(at: originalURL, docID: "COPYDOC", syncEnabled: true)
+        let copyURL = try makeCopy(of: originalURL, named: "Copy.arbor")
+
+        let original = try #require(
+            try NSDocumentController.shared.makeDocument(
+                withContentsOf: originalURL, ofType: AppIdentity.documentUTI) as? MapDocument)
+        // NSDocumentController's makeDocument does not register the
+        // document; the copy's open must see the original as live.
+        NSDocumentController.shared.addDocument(original)
+        defer { NSDocumentController.shared.removeDocument(original) }
+        #expect(!original.isRemindersCopySuspended)
+
+        let copy = try #require(
+            try NSDocumentController.shared.makeDocument(
+                withContentsOf: copyURL, ofType: AppIdentity.documentUTI) as? MapDocument)
+        NSDocumentController.shared.addDocument(copy)
+        defer { NSDocumentController.shared.removeDocument(copy) }
+        #expect(copy.model.docID == "COPYDOC", "the copy keeps its identity on open")
+        #expect(copy.isRemindersCopySuspended)
+        #expect(copy.remindersCopyBannerText == RemindersSyncStatus.copySuspensionText)
+        #expect(copy.model.nodes["ROOT"]?.task?.reminderID == "R1", "nothing is stripped on open")
+        #expect(copy.remindersSyncState?.enabled == true, "the sidecar is untouched on open")
+
+        copy.makeIndependentCopy()
+        #expect(copy.model.docID != "COPYDOC", "now it has its own identity")
+        #expect(copy.model.nodes["ROOT"]?.task?.reminderID == nil)
+        #expect(copy.remindersSyncState?.enabled != true, "and sync stays off until re-opted in")
+        #expect(!copy.isRemindersCopySuspended)
+        #expect(copy.remindersCopyBannerText == nil)
+    }
+
+    /// A copied package that never synced is left completely alone: no
+    /// identity rewrite, no banner, no sidecar change.
+    @Test func aCopiedUnsyncedMapKeepsItsIdentityQuietly() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "arbor-copy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let originalURL = directory.appending(path: "Original.arbor")
+        try writePackage(at: originalURL, docID: "PLAINDOC", syncEnabled: false)
+        let copyURL = try makeCopy(of: originalURL, named: "Copy.arbor")
+
+        let original = try #require(
+            try NSDocumentController.shared.makeDocument(
+                withContentsOf: originalURL, ofType: AppIdentity.documentUTI) as? MapDocument)
+        NSDocumentController.shared.addDocument(original)
+        defer { NSDocumentController.shared.removeDocument(original) }
+        let copy = try #require(
+            try NSDocumentController.shared.makeDocument(
+                withContentsOf: copyURL, ofType: AppIdentity.documentUTI) as? MapDocument)
+        NSDocumentController.shared.addDocument(copy)
+        defer { NSDocumentController.shared.removeDocument(copy) }
+
+        #expect(original.model.docID == "PLAINDOC")
+        #expect(copy.model.docID == "PLAINDOC", "never rewritten")
+        #expect(!copy.isRemindersCopySuspended)
+        #expect(copy.remindersCopyBannerText == nil)
+        #expect(copy.model.nodes["ROOT"]?.task?.reminderID == "R1")
+    }
 }

@@ -85,8 +85,12 @@ struct ReminderSyncRunner {
         let apply = perform(
             commands, state: &newState, appliedNodeIDs: appliedNodeIDs,
             records: inboundRecords)
-        let changed =
-            apply.applied || storeWrites > 0 || plan.hasMapChanges || newState != plan.state
+        // Only what actually happened counts: a plan whose changes were
+        // all withheld (the user edited the node mid-pass) or whose writes
+        // failed must not dirty the document or bump `lastSyncAt`. A
+        // sidecar-only change (pruned tombstones, a fresh record) is real
+        // and must be persisted, so `newState != state` counts too.
+        let changed = apply.applied || storeWrites > 0 || newState != state
         // Only a pass that did something stamps the sidecar: an idle pass
         // must not dirty the document or bump `lastSyncAt` (ADR-0048), or
         // every debounce tick would mark an untouched map edited.
@@ -138,12 +142,37 @@ struct ReminderSyncRunner {
                 lastReminderModified: snapshot.lastModified, detached: false)
         case .update(let reminderID, let nodeID, let draft):
             let snapshot = try await reminderStore.updateReminder(
-                identifier: reminderID, with: draft)
+                identifier: reminderID, with: draft, listID: nil)
+            created[nodeID] = snapshot
+            state.nodes[nodeID] = ReminderNodeRecord(
+                reminderID: snapshot.identifier, lastSyncedAt: now(),
+                lastReminderModified: snapshot.lastModified, detached: false)
+        case .move(let reminderID, let nodeID, let draft):
+            let snapshot = try await movedReminder(
+                identifier: reminderID, draft: draft, listID: listID)
+            created[nodeID] = snapshot
             state.nodes[nodeID] = ReminderNodeRecord(
                 reminderID: snapshot.identifier, lastSyncedAt: now(),
                 lastReminderModified: snapshot.lastModified, detached: false)
         case .delete(let reminderID):
             try await reminderStore.deleteReminder(identifier: reminderID)
+        }
+    }
+
+    /// Moving a reminder into the new list keeps its identity. When the
+    /// move fails (the reminder is gone, or EventKit refuses it), the
+    /// reminder is recreated in the new list and the old one is removed —
+    /// recreating without deleting would leave a duplicate behind.
+    private func movedReminder(
+        identifier: String, draft: ReminderDraft, listID: String
+    ) async throws -> ReminderSnapshot {
+        do {
+            return try await reminderStore.updateReminder(
+                identifier: identifier, with: draft, listID: listID)
+        } catch {
+            let fresh = try await reminderStore.createReminder(draft, inList: listID)
+            try? await reminderStore.deleteReminder(identifier: identifier)
+            return fresh
         }
     }
 
@@ -157,7 +186,7 @@ struct ReminderSyncRunner {
         switch write {
         case .create:
             summary.createdReminders = max(0, summary.createdReminders - 1)
-        case .update:
+        case .update, .move:
             summary.updatedReminders = max(0, summary.updatedReminders - 1)
         case .delete(let reminderID):
             state.tombstones[reminderID] = now()
@@ -246,6 +275,11 @@ struct ReminderSyncRunner {
             // now-stale identifier; a plain assignment only fills a gap.
             guard task.reminderID == nil || link.replaceExisting || created[link.nodeID] != nil
             else { continue }
+            // The link already points at the reminder (a move that kept
+            // its identity): nothing to apply, and no undo step for it.
+            guard task.reminderID?.caseInsensitiveCompare(reminderID) != .orderedSame else {
+                continue
+            }
             task.reminderID = reminderID
             commands.append(.setTaskValue(id: link.nodeID, task: task))
             appliedNodeIDs.insert(link.nodeID)

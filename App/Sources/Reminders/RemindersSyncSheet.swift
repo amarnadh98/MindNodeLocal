@@ -22,6 +22,10 @@ final class RemindersSyncSheetController: NSViewController {
     private let openSettingsButton = NSButton(
         title: "Open System Settings…", target: nil, action: #selector(openSettingsTapped))
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    /// ADR-0048: warns when the chosen list is already synced by another
+    /// open map (two maps writing one list can overwrite each other's
+    /// reminders).
+    private let sharedListWarning = NSTextField(wrappingLabelWithString: "")
     private let primaryButton = NSButton(title: "Start Syncing", target: nil, action: nil)
     private let secondaryButton = NSButton(title: "Cancel", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
@@ -110,6 +114,11 @@ final class RemindersSyncSheetController: NSViewController {
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        sharedListWarning.font = .systemFont(ofSize: 11)
+        sharedListWarning.textColor = .systemOrange
+        sharedListWarning.isHidden = true
+        sharedListWarning.setAccessibilityLabel("Reminders list already in use")
+
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
@@ -131,9 +140,10 @@ final class RemindersSyncSheetController: NSViewController {
         syncCheckbox.frame = NSRect(x: 20, y: height - 166, width: 350, height: 20)
         listLabel.frame = NSRect(x: 20, y: height - 194, width: 160, height: 16)
         listPopup.frame = NSRect(x: 20, y: height - 222, width: 440, height: 26)
-        inboxLabel.frame = NSRect(x: 20, y: height - 250, width: 220, height: 16)
-        inboxPopup.frame = NSRect(x: 20, y: height - 278, width: 440, height: 26)
-        deleteCheckbox.frame = NSRect(x: 20, y: height - 310, width: 400, height: 20)
+        sharedListWarning.frame = NSRect(x: 20, y: height - 262, width: 440, height: 30)
+        inboxLabel.frame = NSRect(x: 20, y: height - 292, width: 220, height: 16)
+        inboxPopup.frame = NSRect(x: 20, y: height - 320, width: 440, height: 26)
+        deleteCheckbox.frame = NSRect(x: 20, y: height - 352, width: 400, height: 20)
         spinner.frame = NSRect(x: 20, y: 18, width: 16, height: 16)
         statusLabel.frame = NSRect(x: 42, y: 16, width: 250, height: 30)
         primaryButton.frame = NSRect(x: 350, y: 12, width: 110, height: 28)
@@ -141,8 +151,8 @@ final class RemindersSyncSheetController: NSViewController {
 
         for subview in [
             title, intro, permissionLabel, openSettingsButton, syncCheckbox, listLabel, listPopup,
-            inboxLabel, inboxPopup, deleteCheckbox, spinner, statusLabel, primaryButton,
-            secondaryButton,
+            sharedListWarning, inboxLabel, inboxPopup, deleteCheckbox, spinner, statusLabel,
+            primaryButton, secondaryButton,
         ] {
             view.addSubview(subview)
         }
@@ -259,6 +269,7 @@ extension RemindersSyncSheetController {
         listPopup.isEnabled = enabled
         inboxPopup.isEnabled = enabled
         deleteCheckbox.isEnabled = enabled
+        updateSharedListWarning(enabled: enabled)
         let authorization = coordinator.authorization()
         permissionLabel.stringValue = "Reminders access: \(RemindersPermissionCopy.status(authorization))"
         permissionLabel.textColor = authorization.canSync ? .secondaryLabelColor : .systemOrange
@@ -280,6 +291,31 @@ extension RemindersSyncSheetController {
         if !enabled {
             statusLabel.stringValue = RemindersPermissionCopy.guidance(authorization) ?? ""
         }
+    }
+
+    /// ADR-0048: a chosen list that another open map already syncs is a
+    /// data hazard (both maps would write the same reminders), so the
+    /// sheet says so before the user starts.
+    private func updateSharedListWarning(enabled: Bool) {
+        guard enabled, let identifier = listPopup.selectedItem?.representedObject as? String,
+            let list = lists.first(where: { $0.identifier == identifier })
+        else {
+            sharedListWarning.isHidden = true
+            sharedListWarning.stringValue = ""
+            return
+        }
+        let others = coordinator.otherSyncingDocuments(usingList: list.identifier)
+        guard !others.isEmpty else {
+            sharedListWarning.isHidden = true
+            sharedListWarning.stringValue = ""
+            return
+        }
+        let names = others.joined(separator: ", ")
+        sharedListWarning.stringValue =
+            "“\(list.title)” is already synced by \(names). Two maps writing one list can "
+            + "overwrite each other's reminders."
+        sharedListWarning.isHidden = false
+        sharedListWarning.setAccessibilityValue(sharedListWarning.stringValue)
     }
 
     private func render(_ status: RemindersSyncStatus) {

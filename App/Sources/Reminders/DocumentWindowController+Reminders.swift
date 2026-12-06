@@ -42,7 +42,8 @@ extension DocumentWindowController {
         case #selector(remindersSyncAction(_:)):
             return true
         case #selector(remindersSyncNowAction(_:)):
-            return remindersSync?.isEnabled == true
+            // A paused copy cannot run a pass; the sheet explains why.
+            return remindersSync?.canSyncNow == true
         default:
             return nil
         }

@@ -72,7 +72,13 @@ protocol ReminderStore: AnyObject {
     func createList(named title: String) async throws -> ReminderListRef
     func reminders(inList listID: String) async throws -> [ReminderSnapshot]
     func createReminder(_ draft: ReminderDraft, inList listID: String) async throws -> ReminderSnapshot
-    func updateReminder(identifier: String, with draft: ReminderDraft) async throws -> ReminderSnapshot
+    /// Applies `draft` and, when `listID` is not nil and names another
+    /// list, moves the reminder there (EventKit allows changing an
+    /// `EKReminder`'s calendar). A move keeps the reminder's identity, so
+    /// switching lists never leaves a duplicate in the old one.
+    func updateReminder(
+        identifier: String, with draft: ReminderDraft, listID: String?
+    ) async throws -> ReminderSnapshot
     func deleteReminder(identifier: String) async throws
     /// EventKit's store-changed notification, delivered on the main
     /// actor. The coordinator debounces it like a task edit.
@@ -94,6 +100,25 @@ enum ReminderMapping {
     static func linkTarget(of url: String?) -> (docID: String?, nodeID: String?)? {
         guard let url, case .arbor(let docID, let nodeID) = ArborLink.parse(url) else { return nil }
         return (docID, nodeID)
+    }
+
+    /// Do two document ids name the same document? Document ids are
+    /// compared case-insensitively: a deep link pasted, retyped or
+    /// normalized by another app may differ in case, and treating that
+    /// as "another document" would strand the pair (ADR-0048). Either
+    /// side being nil means "unspecified", which belongs to everybody.
+    static func sameDocument(_ lhs: String?, _ rhs: String?) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, _), (_, .none): return true
+        case (let left?, let right?): return left.caseInsensitiveCompare(right) == .orderedSame
+        }
+    }
+
+    /// True when `docID` names a document other than `ours` — the deep
+    /// link's owner is somebody else, so the pair is not ours to drive.
+    static func belongsToAnotherDocument(_ docID: String?, ours: String) -> Bool {
+        guard let docID else { return false }
+        return docID.caseInsensitiveCompare(ours) != .orderedSame
     }
 
     /// The reminder fields a node owns. Title, note, due, priority,

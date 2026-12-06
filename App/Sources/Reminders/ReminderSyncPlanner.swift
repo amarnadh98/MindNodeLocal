@@ -5,6 +5,10 @@ import MapCore
 enum ReminderWrite: Equatable, Sendable {
     case create(nodeID: String, draft: ReminderDraft)
     case update(reminderID: String, nodeID: String, draft: ReminderDraft)
+    /// The list changed: move the linked reminder into the new list
+    /// (EventKit can change a reminder's calendar). The runner falls back
+    /// to create + delete only when the move fails.
+    case move(reminderID: String, nodeID: String, draft: ReminderDraft)
     case delete(reminderID: String)
 }
 
@@ -177,12 +181,14 @@ private struct ReminderSyncPass {
     var nodes: [String: Node] { model.nodes }
 
     mutating func run() -> ReminderSyncPlan {
+        // Expired tombstones are dropped even while sync is off, so a
+        // document that was synced once does not carry them forever.
+        pruneTombstones()
         guard state.enabled else { return plan() }
         state.version = RemindersSyncState.currentVersion
         reconcileRecords()
         mergeLinkedTasks()
         createMissingReminders()
-        pruneTombstones()
         return plan()
     }
 
@@ -247,8 +253,10 @@ private struct ReminderSyncPass {
     /// document or node came from a copied package or a paste.
     private func owns(_ reminder: ReminderSnapshot, nodeID: String) -> Bool {
         guard let target = ReminderMapping.linkTarget(of: reminder.url) else { return true }
-        if let doc = target.docID, doc != docID { return false }
-        if let node = target.nodeID, node != nodeID { return false }
+        if let doc = target.docID, !ReminderMapping.sameDocument(doc, docID) { return false }
+        if let node = target.nodeID, node.caseInsensitiveCompare(nodeID) != .orderedSame {
+            return false
+        }
         return true
     }
 
@@ -303,8 +311,9 @@ private struct ReminderSyncPass {
 
     /// The list changed: keep the link by moving the reminder into the new
     /// list — re-attach to a reminder that already carries this node's
-    /// deep link (or an unlinked reminder with the same title), else
-    /// recreate it from the node's content.
+    /// deep link (or the stored reminder id), else ask the store to move
+    /// the linked reminder. A reminder is never adopted by title alone: a
+    /// URL-less reminder with the same title is somebody else's.
     private mutating func relink(node: Node, task: NodeTask) {
         if let existing = replacementReminder(for: node) {
             relinked.insert(existing.identifier)
@@ -318,14 +327,27 @@ private struct ReminderSyncPass {
                 lastReminderModified: existing.lastModified, detached: false)
             return
         }
-        writes.append(.create(nodeID: node.id, draft: ReminderMapping.draft(for: node, docID: docID)))
+        let draft = ReminderMapping.draft(for: node, docID: docID)
+        if let reminderID = task.reminderID {
+            // EventKit can move a reminder between lists, so the link (and
+            // the reminder) survives the switch; the runner falls back to
+            // create + delete only when the move fails.
+            writes.append(.move(reminderID: reminderID, nodeID: node.id, draft: draft))
+            links.append(
+                PendingReminderLink(
+                    nodeID: node.id, task: task, reminderID: nil, replaceExisting: true))
+            summary.updatedReminders += 1
+            return
+        }
+        writes.append(.create(nodeID: node.id, draft: draft))
         links.append(PendingReminderLink(nodeID: node.id, task: task, reminderID: nil))
         summary.createdReminders += 1
     }
 
     /// An unclaimed reminder in the new list that is this node's: one
-    /// carrying the node's deep link, or a plain (URL-less) reminder with
-    /// the same title. Never another document's linked reminder.
+    /// carrying the node's deep link, or one whose identifier is the
+    /// node's stored link. Never another document's reminder, and never
+    /// one matched by title alone.
     private mutating func replacementReminder(for node: Node) -> ReminderSnapshot? {
         let claimed = Set(state.nodes.values.map(\.reminderID)).union(relinked)
         for reminder in reminders.sorted(by: { $0.identifier < $1.identifier }) {
@@ -334,11 +356,18 @@ private struct ReminderSyncPass {
                 state.tombstones[reminder.identifier] == nil
             else { continue }
             if let target = ReminderMapping.linkTarget(of: reminder.url) {
-                guard target.docID == nil || target.docID == docID else { continue }
-                if target.nodeID == node.id { return reminder }
+                guard !ReminderMapping.belongsToAnotherDocument(target.docID, ours: docID)
+                else { continue }
+                if let nodeID = target.nodeID,
+                    nodeID.caseInsensitiveCompare(node.id) == .orderedSame
+                {
+                    return reminder
+                }
                 continue
             }
-            if reminder.url == nil, reminder.title == node.title.text { return reminder }
+            // A URL-less reminder is only this node's when it still is
+            // the reminder the node was linked to (a leftover copy).
+            if reminder.identifier == node.task?.reminderID { return reminder }
         }
         return nil
     }
@@ -510,7 +539,7 @@ extension ReminderSyncPass {
                 !deleting.contains(reminder.identifier),
                 state.tombstones[reminder.identifier] == nil,
                 let target = ReminderMapping.linkTarget(of: reminder.url),
-                target.docID == docID || target.docID == nil,
+                ReminderMapping.sameDocument(target.docID, docID),
                 let nodeID = target.nodeID,
                 let node = nodes[nodeID],
                 let task = node.task,
@@ -546,10 +575,20 @@ extension ReminderSyncPass {
                 !adoptedReminderIDs.contains(reminder.identifier),
                 !deleting.contains(reminder.identifier),
                 state.tombstones[reminder.identifier] == nil,
+                !belongsToAnotherDocument(reminder),
                 !namesOneOfOurNodes(reminder)
             else { continue }
             addReminderNode(reminder, parentID: parentID)
         }
+    }
+
+    /// The reminder's deep link names a different document: it is another
+    /// map's item. It must never be imported (or re-tagged): doing so
+    /// would steal the link from its owner, which would then mark its own
+    /// node `.foreign` forever (ADR-0048).
+    private func belongsToAnotherDocument(_ reminder: ReminderSnapshot) -> Bool {
+        guard let target = ReminderMapping.linkTarget(of: reminder.url) else { return false }
+        return ReminderMapping.belongsToAnotherDocument(target.docID, ours: docID)
     }
 
     /// The reminder's deep link points at a node this document has: it is
@@ -557,7 +596,7 @@ extension ReminderSyncPass {
     /// already covers the legitimate re-attach case.
     private func namesOneOfOurNodes(_ reminder: ReminderSnapshot) -> Bool {
         guard let target = ReminderMapping.linkTarget(of: reminder.url),
-            target.docID == nil || target.docID == docID,
+            ReminderMapping.sameDocument(target.docID, docID),
             let nodeID = target.nodeID
         else { return false }
         return nodes[nodeID] != nil

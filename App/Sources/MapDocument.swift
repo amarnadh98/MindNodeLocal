@@ -178,19 +178,20 @@ final class MapDocument: NSDocument {
         // A duplicated package (File ▸ Duplicate, Library ▸ Duplicate,
         // Save As of a still-open map) carries the original's docID and
         // reminder links. Two live documents driving one reminder would
-        // rewrite each other forever, so the copy opens detached
-        // (ADR-0048).
-        var sidecar = RemindersSyncCodec.decode(contents.remindersSyncData)
+        // rewrite each other forever, and re-identifying this file would
+        // silently break the original's cross-document links (#62) and
+        // Library backlinks. So nothing is rewritten on open: a copy that
+        // would sync is suspended, and its window offers "Make
+        // Independent Copy" (ADR-0048).
+        let sidecar = RemindersSyncCodec.decode(contents.remindersSyncData)
         meta = contents.meta
         packageWrapper = fileWrapper
         // AppKit reads documents on the main thread (concurrent document
         // reading is off), so the hand-off to the main-actor store is safe.
         MainActor.assumeIsolated {
-            if Self.hasLiveDocument(withDocID: loaded.docID, otherThan: self) {
-                loaded = RemindersSyncCopy.detachedModel(loaded)
-                sidecar = RemindersSyncCopy.detachedState(sidecar)
-                repairedSomething = true
-            }
+            isRemindersCopySuspended =
+                sidecar?.enabled == true
+                && Self.hasLiveDocument(withDocID: loaded.docID, otherThan: self)
             // The review log rides in the package (SPEC §8.1); a truncated
             // tail is the log's normal interrupted-append failure and is
             // tolerated by the codec.
@@ -206,6 +207,12 @@ final class MapDocument: NSDocument {
             }
         }
     }
+
+    /// True when this package's docID is already owned by another open
+    /// document — a copy of a live map. Reminders sync is paused for this
+    /// document until the user makes it independent; the docID itself is
+    /// never changed behind their back (ADR-0048).
+    private(set) var isRemindersCopySuspended = false
 
     /// True when another open document already owns `docID` — the signal
     /// that this package is a copy of that live document. `+Copies` keeps
@@ -623,14 +630,47 @@ private let packageLog = Logger(
 
 extension MapDocument {
     /// True when another open document already owns `docID` — the signal
-    /// that this package is a copy of that live document, so it must open
-    /// detached from that document's reminders.
+    /// that this package is a copy of that live document. Document ids
+    /// are compared case-insensitively, like every other ownership check
+    /// (ADR-0048).
     static func hasLiveDocument(
         withDocID docID: String, otherThan document: MapDocument
     ) -> Bool {
         NSDocumentController.shared.documents.contains { other in
             guard let map = other as? MapDocument, map !== document else { return false }
-            return map.model.docID == docID
+            return map.model.docID.caseInsensitiveCompare(docID) == .orderedSame
         }
+    }
+
+    /// The banner text a paused copy's windows carry.
+    var remindersCopyBannerText: String? {
+        isRemindersCopySuspended ? RemindersSyncStatus.copySuspensionText : nil
+    }
+
+    /// Gives a copied package its own identity: a fresh docID, no
+    /// `task.reminderID` links and a detached (sync-off) sidecar. This is
+    /// an explicit, explained action — the banner's button confirms it,
+    /// then the change is marked edited so the next save persists it
+    /// (ADR-0048). Library ▸ Duplicate does the same to the copy on disk.
+    func makeIndependentCopy() {
+        guard isRemindersCopySuspended else { return }
+        let independent = RemindersSyncCopy.detachedModel(store.model)
+        store.replaceModel(independent)
+        remindersSyncStateStorage = RemindersSyncCopy.detachedState(remindersSyncStateStorage)
+        if let current = meta {
+            meta = PackageMeta(
+                formatVersion: current.formatVersion,
+                appVersion: AppIdentity.appVersion,
+                created: current.created,
+                modified: Date(),
+                docID: independent.docID,
+                lastModifiedBy: current.lastModifiedBy)
+        }
+        isRemindersCopySuspended = false
+        updateChangeCount(.changeDone)
+        for case let controller as DocumentWindowController in windowControllers {
+            controller.remindersCopyDidResolve()
+        }
+        remindersSync.resumeAfterCopyResolved()
     }
 }
