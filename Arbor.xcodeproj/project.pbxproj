@@ -80,6 +80,7 @@
 		4836DF66B7D3FD3CA53996F9 /* ClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE7437BEC7881E13E8693B1E /* ClipboardTests.swift */; };
 		484CE252E6E61CD65F2D1FB2 /* LinkSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D8BCDBA5160D474F63B0505 /* LinkSheet.swift */; };
 		49244487F95CF68EB83AA756 /* QuickEntryOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5F40481664F2604B0F9C99 /* QuickEntryOutline.swift */; };
+		4B28F7C782802846E2D7228F /* DocumentWindowController+ToolbarValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59AF85B870D0F81FD1ED77BD /* DocumentWindowController+ToolbarValidation.swift */; };
 		4B9E4A21A59F590E9CB6FE38 /* MinimapToolbarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 823BBFD2BD9A3E950CB48DAE /* MinimapToolbarTests.swift */; };
 		4BAC2DEBDF2E083610DFC3CC /* SampleMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB73A03A348D9A4F91D9E528 /* SampleMap.swift */; };
 		4C3E4BCF0C6675C5C7135CC5 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7665396D3CF3E8B350A6524B /* SettingsView.swift */; };
@@ -242,6 +243,7 @@
 		E083021D42527B36DB8D02B2 /* FindAndReplaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6914CC3C8F5F4E95C167FA90 /* FindAndReplaceTests.swift */; };
 		E1797C60E34B32BCD97C567B /* MapAI in Frameworks */ = {isa = PBXBuildFile; productRef = 03072AC7EEE269DD8C026DD1 /* MapAI */; };
 		E2C02E3B94208B7FAC7E2087 /* ThemeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E3A03ABCA1DAA2D1B193C0 /* ThemeEditorView.swift */; };
+		E4CBA9DAF010CFC316636AF4 /* AppDelegate+Menus.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3991B5C5CF52284FF00CE7E /* AppDelegate+Menus.swift */; };
 		E51652AEC622A07C0AB5522B /* OutlinePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56C4DF793278DB0AC41B7AC7 /* OutlinePreferences.swift */; };
 		E5EB39C81DB4C6B18A889A3D /* MapRender in Frameworks */ = {isa = PBXBuildFile; productRef = 2B20624FDD3EEBC7E058EAD2 /* MapRender */; };
 		E60CECBF0108704DB4E70DB2 /* SlidesSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54CB2D3023A7749ED2B0FECF /* SlidesSidebar.swift */; };
@@ -430,6 +432,7 @@
 		5888471C14CE93641EC89593 /* SpotlightImporter.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SpotlightImporter.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		588F9F9FBF32DBEA4FEC3031 /* CanvasInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasInteractionTests.swift; sourceTree = "<group>"; };
 		5966842BC15DD103ED255A2F /* StatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarView.swift; sourceTree = "<group>"; };
+		59AF85B870D0F81FD1ED77BD /* DocumentWindowController+ToolbarValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentWindowController+ToolbarValidation.swift"; sourceTree = "<group>"; };
 		5A32A52C7B0C567F3ABDA7BC /* MapStudy */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MapStudy; path = Packages/MapStudy; sourceTree = SOURCE_ROOT; };
 		5E152710B3C3F191419559D3 /* DocumentWindowController+Study.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DocumentWindowController+Study.swift"; sourceTree = "<group>"; };
 		5EAC6BFCC857FA0158B42391 /* ExportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportCoordinator.swift; sourceTree = "<group>"; };
@@ -581,6 +584,7 @@
 		EF0D3B369D9A62646757AEE3 /* MapAutomation */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MapAutomation; path = Packages/MapAutomation; sourceTree = SOURCE_ROOT; };
 		EF655F76CE45A2DCB91EEEBB /* ThemeScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeScreenshotTests.swift; sourceTree = "<group>"; };
 		EFAD66BAA10907952D7DCB95 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		F3991B5C5CF52284FF00CE7E /* AppDelegate+Menus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppDelegate+Menus.swift"; sourceTree = "<group>"; };
 		F3A98C7F55DA3BB66F13293D /* ExternalDropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalDropTests.swift; sourceTree = "<group>"; };
 		F401197E85E463072F6963CE /* MapIO */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MapIO; path = Packages/MapIO; sourceTree = SOURCE_ROOT; };
 		F5CB77894DADD2B78F48D728 /* OnboardingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingTests.swift; sourceTree = "<group>"; };
@@ -707,6 +711,7 @@
 				4FCED6CE12F3434BA05BF6C1 /* AppDelegate.swift */,
 				B42C1F9B425AAEAC9E578FBD /* AppDelegate+CaptureSettings.swift */,
 				6842D2B0F0C8EC7D07A49872 /* AppDelegate+Import.swift */,
+				F3991B5C5CF52284FF00CE7E /* AppDelegate+Menus.swift */,
 				B5164CC0990929E94BEC9ACC /* AppDelegate+Updater.swift */,
 				2FF43447ED3940B27EF4BA23 /* AppIdentity.swift */,
 				BA69620A7B415338C8853415 /* AppUpdater.swift */,
@@ -733,6 +738,7 @@
 				9E72E9426A632B42F2C8819C /* DocumentWindowController+Structure.swift */,
 				9D9EE024E00FEF22498CCACB /* DocumentWindowController+Toolbar.swift */,
 				40F8F5F21BE771C5F52CCA07 /* DocumentWindowController+ToolbarItems.swift */,
+				59AF85B870D0F81FD1ED77BD /* DocumentWindowController+ToolbarValidation.swift */,
 				5EAC6BFCC857FA0158B42391 /* ExportCoordinator.swift */,
 				0CDE8F1E860DC1E87190C113 /* ExportSheet.swift */,
 				0682E2DA5395E46625D3A6F4 /* ExportSheet+Controller.swift */,
@@ -1611,6 +1617,7 @@
 				440690FEC0E3A4A7ADE089B6 /* AppDelegate+CaptureSettings.swift in Sources */,
 				502A3489CF439B74818AB45C /* AppDelegate+Help.swift in Sources */,
 				85264578B17B330579344D70 /* AppDelegate+Import.swift in Sources */,
+				E4CBA9DAF010CFC316636AF4 /* AppDelegate+Menus.swift in Sources */,
 				A0BBA636307A95554C4AEAED /* AppDelegate+ThemeInstall.swift in Sources */,
 				2880AB98AFC0132AD652DB44 /* AppDelegate+ThemeMenu.swift in Sources */,
 				22A087CBF9DC29D1EF454FB3 /* AppDelegate+Updater.swift in Sources */,
@@ -1661,6 +1668,7 @@
 				4E56D63141A5AEAF9BCDAAB6 /* DocumentWindowController+Tips.swift in Sources */,
 				96B11D99DA0409D0D479E844 /* DocumentWindowController+Toolbar.swift in Sources */,
 				8F2172E041D496213D37C7ED /* DocumentWindowController+ToolbarItems.swift in Sources */,
+				4B28F7C782802846E2D7228F /* DocumentWindowController+ToolbarValidation.swift in Sources */,
 				C986615B78CA694E4DAA98F8 /* DocumentWindowController.swift in Sources */,
 				54E099352186A124A7B4C180 /* EventKitReminderStore.swift in Sources */,
 				87385042B26AC0884B4C0D44 /* ExportCoordinator.swift in Sources */,
