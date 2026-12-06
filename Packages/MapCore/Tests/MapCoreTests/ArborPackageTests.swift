@@ -97,6 +97,35 @@ import Testing
         FileManager.default.contents(atPath: reviewsPath) == Data("{\"card\":\"c1\"}\n".utf8))
 }
 
+/// F-TSK-4 (ADR-0048): the Reminders sidecar is opaque bytes at the
+/// package layer, survives wrapper updates, and a nil write removes it.
+@Test func remindersSidecarSurvivesWrapperUpdates() throws {
+    let model = try sampleTree()
+    let meta = PackageMeta(docID: model.docID)
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("arbor-test-\(UUID().uuidString).arbor")
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    try ArborPackage.write(model, meta: meta, to: url)
+    let root = try FileWrapper(url: url, options: [])
+    let sidecar = Data("{\"enabled\":true}".utf8)
+    ArborPackage.setRemindersSyncData(sidecar, in: root)
+    try root.write(to: url, options: [.atomic], originalContentsURL: nil)
+
+    var reloaded = try FileWrapper(url: url, options: [])
+    for _ in 0..<2 {
+        try ArborPackage.updateFileWrapper(reloaded, model: model, meta: meta)
+    }
+    try reloaded.write(to: url, options: [.atomic], originalContentsURL: nil)
+
+    #expect(try ArborPackage.read(at: url).remindersSyncData == sidecar)
+
+    reloaded = try FileWrapper(url: url, options: [])
+    ArborPackage.setRemindersSyncData(nil, in: reloaded)
+    try reloaded.write(to: url, options: [.atomic], originalContentsURL: nil)
+    #expect(try ArborPackage.read(at: url).remindersSyncData == nil)
+}
+
 @Test func updateFileWrapperEnsuresMissingDirectories() throws {
     let model = try sampleTree()
     let bare = FileWrapper(directoryWithFileWrappers: [

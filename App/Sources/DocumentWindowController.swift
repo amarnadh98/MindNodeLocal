@@ -96,6 +96,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// DocumentWindowController+DocumentSafety.
     var readOnlyBanner: ReadOnlyBannerView?
 
+    /// ADR-0048: the paused-copy banner (a copied package whose docID is
+    /// already open). Its "Make Independent Copy" button is the explicit
+    /// resolution. Managed by DocumentWindowController+DocumentSafety.
+    var remindersCopyBanner: ReadOnlyBannerView?
+
     /// M6 (F-PRE): lazily-built presentation coordinator, the Slides
     /// sidebar, and any in-flight build-order recording. Kept as
     /// optional boxes because stored properties cannot live in
@@ -223,6 +228,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         setupAccessibility()
         // M3: notes/links/tasks/tags closures (DocumentWindowController+Content).
         setupContent()
+        // F-TSK-4: the Reminders menu hooks and the editing guard.
+        setupReminders()
         // F-TSK-3: midnight/clock-change/wake rebuild the due chips.
         observeDayBoundaryChanges()
         // F-REL: connection interactions and the relation accessibility
@@ -292,6 +299,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // F-DOC-4: a document from a newer app version shows its
         // read-only banner from the first frame.
         installReadOnlyBannerIfNeeded()
+        // ADR-0048: a paused copy shows why and how to fix it.
+        installRemindersCopyBannerIfNeeded()
         super.showWindow(sender)
         // The inspector's first install (persisted preference) and
         // snapshot; later refreshes ride selection and model changes.
@@ -583,6 +592,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         saveViewStateNow()
         contextualBar.dismiss()
         closeNoteSurfaces()
+        // F-TSK-4: stop the debounce and the EventKit observer with the
+        // last window; the document's mapping stays in the package.
+        (document as? MapDocument)?.remindersSync.stop()
     }
 
     /// Reopen restore: the stored camera and selection come back as they

@@ -96,9 +96,13 @@ public enum PasteboardParser {
     /// Inserted nodes get fresh ids and timestamps and never inherit FSRS
     /// state. A plain paste (`keepStyle: false`, the F-EDT-9 default) drops
     /// per-node style overrides so the nodes adopt the target's theme;
-    /// `keepStyle: true` (⇧⌥⌘V) keeps them. Tags are filtered to ids the
-    /// target document declares, and asset references from a foreign
-    /// document are dropped, so the result always passes `MapValidator`.
+    /// `keepStyle: true` (⇧⌥⌘V) keeps them. A pasted task never inherits the
+    /// source node's Reminders link (`task.reminderID`, ADR-0048): two nodes
+    /// pointing at one reminder would rewrite each other every sync pass, so
+    /// a pasted task starts unlinked and earns its own reminder.
+    /// Tags are filtered to ids the target document declares, and asset
+    /// references from a foreign document are dropped, so the result
+    /// always passes `MapValidator`.
     public static func insertCommand(
         _ subtrees: [PastedSubtree],
         parent: String?,
@@ -127,6 +131,9 @@ public enum PasteboardParser {
             node.parent = parentID
             node.created = now
             node.modified = now
+            if node.task?.reminderID != nil {
+                node.task?.reminderID = nil
+            }
             if var study = node.study {
                 study.fsrs = nil
                 node.study = study

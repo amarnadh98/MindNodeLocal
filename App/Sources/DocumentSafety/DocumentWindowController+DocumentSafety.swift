@@ -32,6 +32,55 @@ extension DocumentWindowController {
         window?.title = document?.displayName ?? window?.title ?? ""
     }
 
+    /// Installs the paused-copy banner (ADR-0048): a copied package that
+    /// would sync shows "…Reminders sync is paused" with the one explicit
+    /// action that gives it its own identity. Nothing is rewritten on
+    /// open, so the user decides.
+    func installRemindersCopyBannerIfNeeded() {
+        guard readOnlyBanner == nil, remindersCopyBanner == nil,
+            let mapDocument = document as? MapDocument,
+            let text = mapDocument.remindersCopyBannerText,
+            let contentView = window?.contentView
+        else { return }
+        let banner = ReadOnlyBannerView(
+            labelText: text, actionTitle: "Make Independent Copy",
+            action: { [weak self] in self?.makeIndependentCopyAction(nil) })
+        banner.frame = NSRect(
+            x: 0, y: contentView.bounds.maxY - ReadOnlyBannerView.height,
+            width: contentView.bounds.width, height: ReadOnlyBannerView.height)
+        banner.autoresizingMask = [.width, .minYMargin]
+        contentView.addSubview(banner)
+        remindersCopyBanner = banner
+    }
+
+    /// The copy now has its own identity: drop the banner and rebuild the
+    /// views (the docID changed under the scene).
+    func remindersCopyDidResolve() {
+        remindersCopyBanner?.removeFromSuperview()
+        remindersCopyBanner = nil
+        refreshAfterRevert()
+    }
+
+    /// The banner's action, through one explained alert: the change is a
+    /// deliberate save, not a silent rewrite.
+    @objc func makeIndependentCopyAction(_ sender: Any?) {
+        guard let mapDocument = document as? MapDocument,
+            mapDocument.isRemindersCopySuspended, let window
+        else { return }
+        let alert = NSAlert()
+        alert.messageText = "Make This Map Independent?"
+        alert.informativeText =
+            "This map is a copy of another open map, so Reminders sync is paused. Giving it "
+            + "its own identity removes its Reminders links and turns sync off; the change is "
+            + "saved with the document."
+        alert.addButton(withTitle: "Make Independent Copy")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            mapDocument.makeIndependentCopy()
+        }
+    }
+
     /// §14.1 honest enabling for the F-DOC File items: Versions browser
     /// and revert need a file to revert to; Lock needs an unlocked file
     /// and Unlock a locked one; saves and duplicate refuse on a
@@ -89,6 +138,9 @@ extension DocumentWindowController {
             // `setTheme` command.
             #selector(editThemeAction(_:)), #selector(setAppearanceAction(_:)),
             #selector(setDocumentThemeAction(_:)),
+            // F-TSK-4: both the opt-in sheet (it can create the Inbox
+            // node) and a manual pass mutate the model.
+            #selector(remindersSyncAction(_:)), #selector(remindersSyncNowAction(_:)),
             #selector(NSText.cut(_:)), #selector(NSText.paste(_:)):
             return false
         default:
@@ -99,13 +151,17 @@ extension DocumentWindowController {
 
 /// The F-DOC-4 banner: a hairline material strip across the window's
 /// top with the lock icon and the one-line explanation. VoiceOver reads
-/// it as a static text.
+/// it as a static text. ADR-0048's paused-copy banner reuses it with one
+/// explicit action button.
 @MainActor
 final class ReadOnlyBannerView: NSView {
     static let height: CGFloat = 34
 
-    init(labelText: String) {
+    private var action: (() -> Void)?
+
+    init(labelText: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         super.init(frame: NSRect(x: 0, y: 0, width: 480, height: Self.height))
+        self.action = action
 
         let material = NSVisualEffectView(frame: bounds)
         material.material = .titlebar
@@ -125,16 +181,37 @@ final class ReadOnlyBannerView: NSView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
 
-        NSLayoutConstraint.activate([
+        var constraints = [
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-        ])
+        ]
+        if let actionTitle {
+            let button = NSButton(title: actionTitle, target: self, action: #selector(performAction))
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.setAccessibilityLabel(actionTitle)
+            addSubview(button)
+            constraints += [
+                button.centerYAnchor.constraint(equalTo: centerYAnchor),
+                button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                label.trailingAnchor.constraint(
+                    lessThanOrEqualTo: button.leadingAnchor, constant: -8),
+            ]
+        } else {
+            constraints.append(
+                label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10))
+        }
+        NSLayoutConstraint.activate(constraints)
 
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(labelText)
+    }
+
+    @objc private func performAction() {
+        action?()
     }
 
     required init?(coder: NSCoder) {

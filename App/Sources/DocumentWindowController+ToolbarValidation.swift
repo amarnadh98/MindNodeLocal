@@ -254,6 +254,7 @@ extension DocumentWindowController {
             ?? validateInspectorMenuItem(menuItem) ?? validateStructureMenuItem(menuItem)
             ?? validateNotesMenuItem(menuItem)
             ?? validatePrintMenuItem(menuItem) ?? validateDocumentSafetyMenuItem(menuItem)
+            ?? validateRemindersMenuItem(menuItem)
             ?? true
     }
 }

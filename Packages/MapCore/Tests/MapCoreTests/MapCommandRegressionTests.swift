@@ -198,6 +198,7 @@ struct MapCommandRegressionTests {
         model.nodes["n1"]?.study = NodeStudy(
             card: .on, fsrs: FSRSState(due: fixedDate, reps: 5, state: .review))
         model.nodes["n1"]?.created = fixedDate
+        model.nodes["n1"]?.task = NodeTask(done: false, reminderID: "R1")
 
         let command = try MapCommand.duplicate(id: "n1", in: model)
         try command.apply(to: &model)
@@ -207,6 +208,8 @@ struct MapCommandRegressionTests {
         #expect(copy.id != "n1")
         #expect(copy.study?.fsrs == nil)
         #expect(copy.created != fixedDate)
+        #expect(copy.task?.reminderID == nil, "a duplicate must not claim the original's reminder")
+        #expect(model.nodes["n1"]?.task?.reminderID == "R1")
     }
 
     /// Found by the M4 outline consistency fuzz: undoing a

@@ -101,6 +101,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSPrincipalClass: NSApplication
         NSHighResolutionCapable: true
+        # F-TSK-4 (SPEC §12): Reminders access is requested only when a
+        # document opts into two-way sync.
+        NSRemindersFullAccessUsageDescription: Arbor syncs the tasks of the document you choose with an Apple Reminders list. Nothing is read until you turn sync on.
         # The asset catalog's icon set (AppIcon.appiconset).
         CFBundleIconName: AppIcon
         CFBundleDocumentTypes:
@@ -276,6 +279,9 @@ targets:
         # user-initiated update checks (ADR-0021; with this entitlement
         # Sparkle's Downloader XPC service is not needed).
         com.apple.security.network.client: true
+        # F-TSK-4 (SPEC §12): EventKit reminders, requested on opt-in
+        # only. The Info.plist usage string is above.
+        com.apple.security.personal-information.calendars: true
         # Sparkle sandboxing guide: reach the Installer XPC service.
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks

@@ -29,6 +29,34 @@ final class MapDocument: NSDocument {
     /// the user's undo stack (ADR-0015).
     private(set) var reviewLog: [ReviewLog] = []
 
+    /// F-TSK-4: the Reminders sync bookkeeping (`sync/reminders.json`
+    /// inside the package, ADR-0048). It holds the chosen list, the
+    /// Inbox node, per-node sync timestamps and tombstones — document
+    /// metadata, not the model, so `map.json` and its schema are
+    /// untouched. Changing it marks the document edited so autosave
+    /// persists it.
+    private var remindersSyncStateStorage: RemindersSyncState?
+
+    var remindersSyncState: RemindersSyncState? {
+        get { remindersSyncStateStorage }
+        set {
+            guard newValue != remindersSyncStateStorage else { return }
+            remindersSyncStateStorage = newValue
+            updateChangeCount(.changeDone)
+        }
+    }
+
+    /// The document's Reminders coordinator (F-TSK-4). Created lazily:
+    /// a document that never opts in never touches EventKit. Reads
+    /// `remindersBackendOverride` at first access (the test seam).
+    lazy var remindersSync = RemindersSyncCoordinator(
+        document: self, backend: remindersBackendOverride)
+
+    /// The EventKit backend the document's coordinator uses; nil means the
+    /// real `EventKitReminderStore`. Tests set it before the first access
+    /// to the coordinator, so the whole lifecycle runs against a fake.
+    var remindersBackendOverride: ReminderStore?
+
     /// The FSRS scheduler at the document's desired retention
     /// (`studySettings`, default 0.9 per F-STD-3).
     var studyScheduler: FSRSScheduler {
@@ -147,15 +175,30 @@ final class MapDocument: NSDocument {
             }
             repairedSomething = !repaired.applied.isEmpty
         }
+        // A duplicated package (File ▸ Duplicate, Library ▸ Duplicate,
+        // Save As of a still-open map) carries the original's docID and
+        // reminder links. Two live documents driving one reminder would
+        // rewrite each other forever, and re-identifying this file would
+        // silently break the original's cross-document links (#62) and
+        // Library backlinks. So nothing is rewritten on open: a copy that
+        // would sync is suspended, and its window offers "Make
+        // Independent Copy" (ADR-0048).
+        let sidecar = RemindersSyncCodec.decode(contents.remindersSyncData)
         meta = contents.meta
         packageWrapper = fileWrapper
         // AppKit reads documents on the main thread (concurrent document
         // reading is off), so the hand-off to the main-actor store is safe.
         MainActor.assumeIsolated {
+            isRemindersCopySuspended =
+                sidecar?.enabled == true
+                && Self.hasLiveDocument(withDocID: loaded.docID, otherThan: self)
             // The review log rides in the package (SPEC §8.1); a truncated
             // tail is the log's normal interrupted-append failure and is
             // tolerated by the codec.
             reviewLog = Self.decodeReviewLog(contents.studyLogData)
+            // F-TSK-4: the Reminders sidecar rides in the package; a
+            // missing or unreadable one reads as "never opted in".
+            remindersSyncStateStorage = sidecar
             isReadOnlyFormat = newerFormat
             store.replaceModel(loaded)
             store.isReadOnly = newerFormat
@@ -164,6 +207,16 @@ final class MapDocument: NSDocument {
             }
         }
     }
+
+    /// True when this package's docID is already owned by another open
+    /// document — a copy of a live map. Reminders sync is paused for this
+    /// document until the user makes it independent; the docID itself is
+    /// never changed behind their back (ADR-0048).
+    private(set) var isRemindersCopySuspended = false
+
+    /// True when another open document already owns `docID` — the signal
+    /// that this package is a copy of that live document. `+Copies` keeps
+    /// it outside the class body so the type stays within the lint budget.
 
     /// True when the document came from a newer app version's package
     /// (F-DOC-4): the store is read-only and the window shows a banner.
@@ -219,6 +272,11 @@ final class MapDocument: NSDocument {
         }
         if !reviewLog.isEmpty, let encoded = try? ReviewLogCodec.encode(reviewLog) {
             ArborPackage.setStudyLog(Data(encoded.utf8), in: root)
+        }
+        // F-TSK-4: the Reminders sidecar (ADR-0048). Absent until the
+        // user opts a document in, so non-syncing packages are unchanged.
+        if let encoded = RemindersSyncCodec.encode(remindersSyncState) {
+            ArborPackage.setRemindersSyncData(encoded, in: root)
         }
         packageWrapper = root
         meta = updated
@@ -388,6 +446,7 @@ final class MapDocument: NSDocument {
         store.onChange = { [weak self] origin in
             self?.storeDidChange(origin)
         }
+        remindersSync.start()
     }
 
     // MARK: printing (F-INT-9)
@@ -414,9 +473,16 @@ final class MapDocument: NSDocument {
             // (ADR-0015).
             updateChangeCount(.changeDone)
         }
+        // Only an explicit delete command mirrors into Reminders; undo,
+        // redo, a revert and an import undo never do (ADR-0048).
+        if case .perform(let command) = origin {
+            remindersSync.recordUserDelete(command)
+        }
         for case let controller as DocumentWindowController in windowControllers {
             controller.modelDidChange(origin: origin)
         }
+        // F-TSK-4: task edits trigger a debounced Reminders pass.
+        remindersSync.modelDidChange()
     }
 
     // MARK: study grading (F-STD-3, ADR-0015)
@@ -559,3 +625,52 @@ final class MapDocument: NSDocument {
 
 private let packageLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "arbor", category: "document")
+
+// MARK: copied packages (F-TSK-4, ADR-0048)
+
+extension MapDocument {
+    /// True when another open document already owns `docID` — the signal
+    /// that this package is a copy of that live document. Document ids
+    /// are compared case-insensitively, like every other ownership check
+    /// (ADR-0048).
+    static func hasLiveDocument(
+        withDocID docID: String, otherThan document: MapDocument
+    ) -> Bool {
+        NSDocumentController.shared.documents.contains { other in
+            guard let map = other as? MapDocument, map !== document else { return false }
+            return map.model.docID.caseInsensitiveCompare(docID) == .orderedSame
+        }
+    }
+
+    /// The banner text a paused copy's windows carry.
+    var remindersCopyBannerText: String? {
+        isRemindersCopySuspended ? RemindersSyncStatus.copySuspensionText : nil
+    }
+
+    /// Gives a copied package its own identity: a fresh docID, no
+    /// `task.reminderID` links and a detached (sync-off) sidecar. This is
+    /// an explicit, explained action — the banner's button confirms it,
+    /// then the change is marked edited so the next save persists it
+    /// (ADR-0048). Library ▸ Duplicate does the same to the copy on disk.
+    func makeIndependentCopy() {
+        guard isRemindersCopySuspended else { return }
+        let independent = RemindersSyncCopy.detachedModel(store.model)
+        store.replaceModel(independent)
+        remindersSyncStateStorage = RemindersSyncCopy.detachedState(remindersSyncStateStorage)
+        if let current = meta {
+            meta = PackageMeta(
+                formatVersion: current.formatVersion,
+                appVersion: AppIdentity.appVersion,
+                created: current.created,
+                modified: Date(),
+                docID: independent.docID,
+                lastModifiedBy: current.lastModifiedBy)
+        }
+        isRemindersCopySuspended = false
+        updateChangeCount(.changeDone)
+        for case let controller as DocumentWindowController in windowControllers {
+            controller.remindersCopyDidResolve()
+        }
+        remindersSync.resumeAfterCopyResolved()
+    }
+}

@@ -178,6 +178,24 @@ struct PasteboardRoundTripTests {
         #expect(MapValidator.validate(target).isEmpty)
     }
 
+    /// A pasted task must not inherit a Reminders link (ADR-0048): two
+    /// nodes pointing at one reminder rewrite each other on every pass.
+    @Test func pastedTaskDropsTheRemindersLink() throws {
+        var source = sourceModel()
+        source.nodes["c1"]?.task = NodeTask(done: false, due: "2026-12-01", reminderID: "EK-1")
+        let data = try PasteboardSerializer.payload(from: source, selection: ["c1"])
+        var target = targetModel()
+
+        let command = try #require(
+            try PasteboardParser.pasteCommand(fromPayload: data, parent: "T", index: 1, in: target))
+        try command.apply(to: &target)
+
+        let pastedID = try #require(target.nodes["T"]?.children.last)
+        #expect(target.nodes[pastedID]?.task?.reminderID == nil)
+        #expect(target.nodes[pastedID]?.task?.due == "2026-12-01", "the task itself is kept")
+        #expect(source.nodes["c1"]?.task?.reminderID == "EK-1", "the source is untouched")
+    }
+
     @Test func malformedPayloadThrowsAndEmptyPayloadPastesNothing() throws {
         #expect(throws: ArborError.self) {
             _ = try PasteboardParser.parsePayload(Data("[not json".utf8))
