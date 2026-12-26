@@ -479,15 +479,22 @@ struct NodeTextEditorTests {
 /// Where text sits while it is typed (SPEC §11.4).
 @MainActor
 struct TypedTextPlacementTests {
-    /// The first and last rows with ink, in screen points from the view's top.
-    private func inkRows(of view: NSView) throws -> ClosedRange<CGFloat> {
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    /// The top and bottom edge of the ink, in screen points from the view's
+    /// top, on a display with `density` pixels to the point.
+    private func inkRows(of view: NSView, density: CGFloat) throws -> ClosedRange<CGFloat> {
+        let image = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int((view.bounds.width * density).rounded(.up)),
+                pixelsHigh: Int((view.bounds.height * density).rounded(.up)), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        image.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: image)
         let rows = (0..<image.pixelsHigh).filter { y in
             (0..<min(120, image.pixelsWide)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
         }
         let scale = CGFloat(image.pixelsHigh) / view.frame.height
-        return CGFloat(try #require(rows.first)) / scale...CGFloat(try #require(rows.last)) / scale
+        // The last row has a height of its own.
+        return CGFloat(try #require(rows.first)) / scale...CGFloat(try #require(rows.last) + 1) / scale
     }
 
     /// Typed text sits where the node draws it, at every zoom and on every
@@ -514,13 +521,16 @@ struct TypedTextPlacementTests {
         let drawn = harness.canvas.camera.screenPoint(
             for: CGPoint(x: 0, y: top + (try #require(lines.last)).baselineFromTop)
         ).y
-        let ink = try inkRows(of: view)
-        let typed = view.frame.minY + ink.upperBound
-        if lines.count == 1 {
-            let capHeight = NSFont.systemFont(ofSize: node.style.font.size).capHeight * zoom
-            #expect(ink.upperBound - ink.lowerBound >= capHeight - 1.5, "letters zoom with the node")
+        // Both kinds of display, whichever one runs the test.
+        for density in [1.0, 2.0] {
+            let ink = try inkRows(of: view, density: density)
+            let typed = view.frame.minY + ink.upperBound
+            if lines.count == 1 {
+                let capHeight = NSFont.systemFont(ofSize: node.style.font.size).capHeight * zoom
+                #expect(ink.upperBound - ink.lowerBound >= capHeight - 1.5, "letters zoom with the node")
+            }
+            #expect(abs(drawn - typed) <= 1.5, "zoom \(zoom) at \(density)x: drawn at \(drawn), typed at \(typed)")
         }
-        #expect(abs(drawn - typed) <= 1.5, "zoom \(zoom): drawn at \(drawn), typed at \(typed)")
     }
 
     /// The label's box stays on its arrow while the map pans, zooms and

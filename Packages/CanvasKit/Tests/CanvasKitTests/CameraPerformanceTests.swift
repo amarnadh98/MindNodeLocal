@@ -11,6 +11,10 @@ import Testing
 /// event. The budget only bites in release builds.
 @MainActor
 struct CameraPerformanceTests {
+    /// The budgets are for a Mac someone works on. Shared CI runners are
+    /// 2–3× slower, so there they only catch a change of kind.
+    private let slack: Double = ProcessInfo.processInfo.environment["CI"] == nil ? 1 : 3
+
     private func canvas(nodeCount: Int) -> CanvasView {
         var model = MapModel.emptyDocument(docID: "camera-perf")
         let date = Date(timeIntervalSince1970: 1_800_000_000)
@@ -50,8 +54,8 @@ struct CameraPerformanceTests {
         }
         print("camera: \(nodeCount) nodes pan \(pan) ms zoom \(zoom) ms")
         #if !DEBUG
-            #expect(pan < 4)
-            #expect(zoom < 4)
+            #expect(pan < 4 * slack)
+            #expect(zoom < 4 * slack)
         #endif
     }
 
@@ -88,10 +92,10 @@ struct CameraPerformanceTests {
         print("drawing: 1000 elements drag \(drag) ms drop \(drop) ms pan \(pan) ms zoom \(zoom) ms")
         #expect(harness.elements.first { $0.id == "s0" }?.x != 0)
         #if !DEBUG
-            #expect(drag < 4)
-            #expect(pan < 4)
-            #expect(zoom < 4)
-            #expect(drop < 16)
+            #expect(drag < 4 * slack)
+            #expect(pan < 4 * slack)
+            #expect(zoom < 4 * slack)
+            #expect(drop < 16 * slack)
         #endif
     }
 }
