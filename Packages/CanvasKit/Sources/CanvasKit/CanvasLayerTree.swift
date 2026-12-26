@@ -86,6 +86,17 @@ public final class CanvasLayerTree {
     private var grid = SpatialGrid()
     private var editingID: String?
     var lastScale: CGFloat = 1
+    /// True inside `updateCamera`: a layer that only differs in raster
+    /// sharpness keeps its bitmap (the camera transform scales it) and
+    /// the 120 ms settle pass sharpens it. Without this every zoom frame
+    /// redraws every visible node.
+    var isCameraPass = false
+    /// The live node drag: these nodes draw displaced by `delta` until
+    /// the drop. See CanvasLayerTree+Drag.swift.
+    var dragShift: DragShift?
+    /// The shift the current pass is letting go of: nodes spring from
+    /// where the pointer left them.
+    var releasedShift: DragShift?
 
     /// The tree's root: paints the canvas background and hosts the
     /// camera-transformed content. Added to the view's backing layer;
@@ -93,6 +104,9 @@ public final class CanvasLayerTree {
     /// propagate flippedness to sublayers) so model space (y-down)
     /// maps straight onto layer positions.
     public let root = CALayer()
+    /// Hosts everything drawn, overlays included: on screen AppKit flips
+    /// the backing layer as well, so only in here is y down and a layer
+    /// lands under the pointer. Nothing else belongs directly in `root`.
     let content = CALayer()
     /// F-STD-6: the mastery overlay rides the content layer above node
     /// rasters; the host assigns its marks table.
@@ -127,7 +141,7 @@ public final class CanvasLayerTree {
     /// 160 ms window closes (or on the next apply at the latest).
     var dyingNodes: [String: NodeVisualLayer] = [:]
     var dyingBranches: [BranchVisualLayer] = []
-    private var selectionRings: [String: CAShapeLayer] = [:]
+    var selectionRings: [String: CAShapeLayer] = [:]
     let addHandleOverlay = AddHandleOverlay()
     var settleTask: Task<Void, Never>?
     var dyingSweepTask: Task<Void, Never>?
@@ -233,6 +247,11 @@ public final class CanvasLayerTree {
                 reduceMotion: context.reduceMotion)
             : RelayoutPlan(moves: [:], branchMorphs: [])
 
+        // A drop hands its on-screen displacement to this relayout.
+        releasedShift = context.animated && !context.reduceMotion ? dragShift : nil
+        dragShift = nil
+        defer { releasedShift = nil }
+
         scene = context.scene
         grid = context.grid
         root.backgroundColor = context.scene.canvasColor
@@ -267,6 +286,9 @@ public final class CanvasLayerTree {
             plan: plan, reduceMotion: context.reduceMotion)
         syncFoldedPills(camera: camera, backingScale: backingScale)
         updateSelection(context.selection, color: context.selectionColor, camera: camera)
+        if !context.reduceMotion {
+            springSelectionRings(plan: plan, camera: camera)
+        }
         mastery.update(masteryMarks, scene: context.scene, camera: camera)
         scheduleSettleIfNeeded(camera: camera, backingScale: backingScale)
         lastScale = camera.scale
@@ -281,7 +303,11 @@ public final class CanvasLayerTree {
     public func updateCamera(camera: Camera, viewport: CGSize, backingScale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        isCameraPass = true
+        defer {
+            isCameraPass = false
+            CATransaction.commit()
+        }
 
         content.frame = CGRect(origin: .zero, size: viewport)
         realizeVisible(
@@ -315,42 +341,6 @@ public final class CanvasLayerTree {
             configureRelationContents(
                 layer, overlay: overlay, camera: camera, backingScale: backingScale)
         }
-    }
-
-    /// Selection rings for the visible selected ids (§7.6's 120 ms
-    /// fade rides CA's default action; ring geometry lives in model
-    /// space so the camera transform carries it).
-    public func updateSelection(_ selection: Set<String>, color: CGColor, camera: Camera) {
-        let stale = selectionRings.filter { !selection.contains($0.key) || scene?.nodes[$0.key] == nil }
-        for (id, ring) in stale {
-            ring.removeFromSuperlayer()
-            selectionRings.removeValue(forKey: id)
-        }
-        for id in selection.sorted() {
-            guard let node = scene?.nodes[id], nodeLayers[id] != nil else { continue }
-            let ring: CAShapeLayer
-            if let existing = selectionRings[id] {
-                ring = existing
-            } else {
-                ring = CAShapeLayer()
-                ring.fillColor = nil
-                ring.strokeColor = color
-                ring.zPosition = 2
-                ring.lineWidth = 2.5 / camera.scale
-                ring.transform = Self.modelSpaceTransform(for: camera)
-                content.addSublayer(ring)
-                selectionRings[id] = ring
-            }
-            ring.path = Self.ringPath(node: node)
-            ring.lineWidth = 2.5 / camera.scale
-        }
-    }
-
-    static func ringPath(node: SceneNode) -> CGPath {
-        let ring = node.frame.insetBy(dx: -3, dy: -3)
-        let radius: CGFloat = node.style.shape == .underline ? 4 : min(10, node.style.cornerRadius + 3)
-        return CGPath(
-            roundedRect: ring, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
     /// The editing node hides its title (SPEC §11.4: the overlay draws
@@ -412,7 +402,7 @@ public final class CanvasLayerTree {
     /// recycles layers that left it, realizes new ones (from the
     /// pool), re-rasters only when the raster key changed, and
     /// attaches the relayout plan's animations.
-    private func realizeVisible(
+    func realizeVisible(
         camera: Camera,
         viewport: CGSize,
         backingScale: CGFloat,
@@ -420,54 +410,45 @@ public final class CanvasLayerTree {
         reduceMotion: Bool
     ) {
         guard let scene else { return }
-        let visibleIDs = Self.visibleNodeIDs(grid: grid, camera: camera, viewport: viewport)
-
-        let left = nodeLayers.filter { !visibleIDs.contains($0.key) }
-        for (id, layer) in left {
-            nodeLayers.removeValue(forKey: id)
-            recycleNodeLayer(layer)
+        var visibleIDs = Self.visibleNodeIDs(grid: grid, camera: camera, viewport: viewport)
+        // Dragged layers stay alive while the camera auto-scrolls away
+        // from the place they were picked up.
+        if let dragShift {
+            visibleIDs.formUnion(dragShift.ids.filter { nodeLayers[$0] != nil })
         }
 
-        for id in visibleIDs.sorted() {
+        // This runs on every pan frame: layers that stay are only placed,
+        // and just the new ones are sorted (their order is the z-order).
+        var kept = 0
+        var freshNodes: [SceneNode] = []
+        for id in visibleIDs {
             guard let node = scene.nodes[id] else { continue }
-            if let existing = nodeLayers[id] {
-                configureLayer(
-                    existing, node: node, camera: camera, backingScale: backingScale,
-                    plan: plan?.moves[id], reduceMotion: reduceMotion)
-            } else {
-                let layer = dequeueNodeLayer(id: id)
-                nodeLayers[id] = layer
-                content.addSublayer(layer)
-                layer.zPosition = 1
-                configureLayer(
-                    layer, node: node, camera: camera, backingScale: backingScale,
-                    plan: plan?.moves[id], reduceMotion: reduceMotion)
+            guard let existing = nodeLayers[id] else {
+                freshNodes.append(node)
+                continue
+            }
+            kept += 1
+            configureLayer(
+                existing, node: node, camera: camera, backingScale: backingScale,
+                plan: plan?.moves[id], reduceMotion: reduceMotion)
+        }
+        if kept != nodeLayers.count {
+            for (id, layer) in nodeLayers.filter({ !visibleIDs.contains($0.key) }) {
+                nodeLayers.removeValue(forKey: id)
+                recycleNodeLayer(layer)
             }
         }
-
-        let expanded = Self.expandedVisibleRect(camera: camera, viewport: viewport)
-        var visibleBranches: [BranchKey: SceneBranch] = [:]
-        for branch in scene.branches where expanded.intersects(Self.branchBounds(branch)) {
-            visibleBranches[BranchKey(parentID: branch.parentID, childID: branch.childID)] = branch
+        for node in freshNodes.sorted(by: { $0.id < $1.id }) {
+            let layer = dequeueNodeLayer(id: node.id)
+            nodeLayers[node.id] = layer
+            content.addSublayer(layer)
+            layer.zPosition = 1
+            configureLayer(
+                layer, node: node, camera: camera, backingScale: backingScale,
+                plan: plan?.moves[node.id], reduceMotion: reduceMotion)
         }
 
-        let leftBranches = branchLayers.filter { visibleBranches[$0.key] == nil }
-        for (key, layer) in leftBranches {
-            branchLayers.removeValue(forKey: key)
-            recycleBranchLayer(layer)
-        }
-        for key in visibleBranches.keys.sorted(by: { ($0.parentID, $0.childID) < ($1.parentID, $1.childID) }) {
-            guard let branch = visibleBranches[key] else { continue }
-            if let existing = branchLayers[key] {
-                configureBranchLayer(existing, branch: branch, camera: camera, reduceMotion: reduceMotion)
-            } else {
-                let layer = dequeueBranchLayer(key: key)
-                branchLayers[key] = layer
-                content.addSublayer(layer)
-                layer.zPosition = 0
-                configureBranchLayer(layer, branch: branch, camera: camera, reduceMotion: reduceMotion)
-            }
-        }
+        realizeBranches(scene, camera: camera, viewport: viewport, reduceMotion: reduceMotion)
 
         // F-REL-1/2/3: one pooled overlay layer per visible connection,
         // boundary or brace, culled by the same expanded rect (§11.4).
@@ -507,16 +488,26 @@ public final class CanvasLayerTree {
         case .spring(let fromOrigin, let toOrigin):
             layer.position = camera.screenPoint(for: toOrigin)
             if !reduceMotion {
-                let spring = RelayoutAnimator.relayoutSpring(
-                    keyPath: "position",
-                    from: NSValue(point: camera.screenPoint(for: fromOrigin)),
-                    to: NSValue(point: camera.screenPoint(for: toOrigin)))
-                layer.add(spring, forKey: "relayout-position")
+                let released = releasedShift?.offset(node.id) ?? .zero
+                RelayoutAnimator.spring(
+                    layer,
+                    from: camera.screenPoint(
+                        for: CGPoint(x: fromOrigin.x + released.x, y: fromOrigin.y + released.y)),
+                    to: camera.screenPoint(for: toOrigin))
             }
         case .disappear:
             break  // handled by the dying pass in apply
         case nil:
-            layer.position = camera.screenPoint(for: frame.origin)
+            let shift = dragShift?.offset(node.id) ?? .zero
+            layer.position = camera.screenPoint(
+                for: CGPoint(x: frame.minX + shift.x, y: frame.minY + shift.y))
+            if let released = releasedShift?.offset(node.id), released != .zero, !reduceMotion {
+                RelayoutAnimator.spring(
+                    layer,
+                    from: camera.screenPoint(
+                        for: CGPoint(x: frame.minX + released.x, y: frame.minY + released.y)),
+                    to: layer.position)
+            }
         }
 
         configureContents(layer, node: node, camera: camera, backingScale: backingScale)
@@ -536,6 +527,9 @@ public final class CanvasLayerTree {
         _ layer: NodeVisualLayer, node: SceneNode, camera: Camera, backingScale: CGFloat
     ) {
         let lod = camera.scale < Self.lodThreshold
+        // A camera move changes neither the text nor the style, so only the
+        // switch to and from the zoomed-out look can need a new image.
+        if isCameraPass, layer.rasterKey?.lod == lod { return }
         let rasterScale = Self.clampedRasterScale(backingScale: backingScale, camera: camera)
         let key = NodeRasterKey(
             title: node.title, size: node.frame.size, style: node.style,

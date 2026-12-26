@@ -69,7 +69,7 @@ extension SceneGeometry {
                 showsTagPills: inputs.showsTagPills, measurer: inputs.measurer, now: inputs.now)
             inputs.cache.decorations[id] = nodeDecorations
             let key = SceneBuildCache.SizeKey(
-                id: id, title: title ?? node.title, themeID: inputs.caches.theme.id, level: depth,
+                id: id, title: title ?? node.title, themeID: inputs.caches.sizeToken, level: depth,
                 variant: inputs.variant, style: SceneBuildCache.StyleFingerprint(node.style),
                 width: node.width, decorations: nodeDecorations)
             let textSize: CGSize
@@ -97,7 +97,8 @@ extension SceneGeometry {
                 textSize = measured
             }
             let contentSize = NodeRenderer.contentSize(
-                textSize: textSize, style: style, decorations: nodeDecorations)
+                textSize: flooredTextSize(textSize, node: node, style: style, measurer: inputs.measurer), style: style,
+                decorations: nodeDecorations)
             let width = max(contentSize.width + style.paddingWidth * 2, style.minWidth)
             let height = contentSize.height + style.paddingHeight * 2
             return LayoutSourceNode(
@@ -108,6 +109,23 @@ extension SceneGeometry {
                     ? []
                     : node.children.filter { inputs.pruned?.contains($0) != true })
         }
+    }
+
+    /// The hint a blank node shows while it waits for its first words.
+    public static func blankHint(isRoot: Bool) -> String {
+        isRoot ? "Central Idea" : "New Idea"
+    }
+
+    /// A node that has no committed text yet is as wide as its hint, so it
+    /// appears as a real node instead of a sliver, and holds that width
+    /// for the first few typed characters.
+    private static func flooredTextSize(
+        _ size: CGSize, node: Node, style: ResolvedNodeStyle, measurer: TextMeasurer
+    ) -> CGSize {
+        guard node.title.text.isEmpty, node.image == nil else { return size }
+        let hint = measurer.nodeTitleSize(
+            NodeTitle(text: blankHint(isRoot: node.parent == nil)), font: style.font, maxWidth: nil)
+        return CGSize(width: max(size.width, hint.width), height: max(size.height, hint.height))
     }
 
     /// One node's decoration value (M3): the task mark (a checkbox for a

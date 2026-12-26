@@ -23,6 +23,8 @@ import Foundation
 /// Balance-assigned side does not. `Migrations.v5ToV6` marks every node
 /// that already carries a side as pinned — before Balance persisted its
 /// result, a stored side could only be an explicit user choice.
+/// Version 7 adds the OPTIONAL `MapModel.drawings` (free-form shapes,
+/// arrows and ink, ADR-0049); `Migrations.v6ToV7` only stamps the version.
 public enum ArborFormat {
-    public static let formatVersion = 6
+    public static let formatVersion = 7
 }

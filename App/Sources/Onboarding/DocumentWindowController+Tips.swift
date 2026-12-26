@@ -16,10 +16,11 @@ extension DocumentWindowController {
         let banner = TipBannerView(tip: tip)
         banner.onDismiss = { [weak self] in self?.hideTip() }
         canvas.addSubview(banner)
+        banner.leave()
         NSLayoutConstraint.activate([
             banner.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             banner.bottomAnchor.constraint(
-                equalTo: canvas.bottomAnchor, constant: -MinimapView.canvasMargin),
+                equalTo: canvas.bottomAnchor, constant: -MinimapView.canvasMargin - 22),
             banner.widthAnchor.constraint(lessThanOrEqualTo: canvas.widthAnchor, constant: -32),
         ])
     }

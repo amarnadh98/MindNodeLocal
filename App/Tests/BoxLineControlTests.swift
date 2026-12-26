@@ -288,7 +288,7 @@ struct BoxLineControlTests {
         // entry route) starts in Studio; a later deliberate pick
         // sticks because the clear never re-runs.
         let document = MapDocument()
-        #expect(document.model.theme == ThemeSelection(id: BuiltInThemes.newDocumentDefaultID))
+        #expect(document.model.theme?.id == BuiltInThemes.newDocumentDefaultID)
         document.close()
 
         defaults.set("paper", forKey: ThemeCatalog.defaultThemeKey)

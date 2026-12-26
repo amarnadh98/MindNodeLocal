@@ -24,6 +24,10 @@ final class InspectorModel: ObservableObject {
         let id: String
         let level: Int
         let storedPatch: NodeStylePatch?
+        /// What is on the canvas now, theme included.
+        var shown = NodeStylePatch()
+
+        func value<T>(_ pick: (NodeStylePatch) -> T?) -> T? { storedPatch.flatMap(pick) ?? pick(shown) }
     }
 
     /// Which kind of thing the Style tab is editing (F-STY-2's
@@ -62,6 +66,8 @@ final class InspectorModel: ObservableObject {
     @Published var appearance: AppearanceMode = .auto
     /// `nil` = the theme's own rainbow setting (F-STY-8).
     @Published var rainbowOverride: Bool?
+    /// The map-wide Boxes/Lines choice (ADR-0050); `nil` = the theme's mix.
+    @Published var nodeLook: NodeLook?
     /// The document's stored canvas-color override, if any (the Canvas
     /// pane's picker; `nil` = the theme's color).
     @Published var canvasColorOverride: String?
@@ -112,13 +118,13 @@ final class InspectorModel: ObservableObject {
         selectedNodes.count == 1 ? selectedNodes[0].storedPatch : nil
     }
 
-    /// The shared stored value for `key`, or nil when no selected node
-    /// carries it (or the selection is empty).
+    /// The value all selected nodes show, their own or the theme's; nil
+    /// when they differ (or the selection is empty).
     func value<T: Equatable>(_ key: NodeStyleKey, _ pick: (NodeStylePatch) -> T?) -> T? {
         var shared: T?
         var seen = false
         for node in selectedNodes {
-            guard let patch = node.storedPatch, let value = pick(patch) else { return nil }
+            guard let value = node.value(pick) else { return nil }
             if seen, value != shared { return nil }
             shared = value
             seen = true
@@ -126,12 +132,12 @@ final class InspectorModel: ObservableObject {
         return shared
     }
 
-    /// True when the selected nodes carry *different* stored values for
+    /// True when the selected nodes show *different* values for
     /// `key` — the inspector shows the field as "Mixed".
     func isMixed<T: Equatable>(_ key: NodeStyleKey, _ pick: (NodeStylePatch) -> T?) -> Bool {
         var values: [T?] = []
         for node in selectedNodes {
-            values.append(node.storedPatch.flatMap(pick))
+            values.append(node.value(pick))
         }
         let set = Set(values.map { $0.map { "\($0)" } ?? "<nil>" })
         return set.count > 1
@@ -162,7 +168,9 @@ final class InspectorModel: ObservableObject {
         for node in selectedNodes {
             let shape =
                 node.storedPatch?.shape
-                ?? BuiltInThemes.theme(id: themeID).light.levels.style(forLevel: node.level).shape
+                ?? BuiltInThemes.theme(id: themeID)
+                .applyingDocumentOverrides(ThemePatch(nodeLook: nodeLook))
+                .light.levels.style(forLevel: node.level).shape
             classes.insert(shape.drawsBackground)
         }
         return classes.count == 1 ? classes.first : nil
@@ -200,5 +208,6 @@ final class InspectorModel: ObservableObject {
     var onCustomGaps: ((Double?, Double?) -> Void)?
     var onShowsTagPills: ((Bool) -> Void)?
     var onShowsMinimap: ((Bool) -> Void)?
+    var onNodeLook: ((NodeLook?) -> Void)?
     var onShowsContextualBar: ((Bool) -> Void)?
 }

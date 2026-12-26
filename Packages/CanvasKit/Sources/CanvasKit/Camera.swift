@@ -27,6 +27,16 @@ public struct Camera: Sendable, Equatable {
         )
     }
 
+    /// This camera at another zoom (clamped to the 10–400% range),
+    /// keeping the model point under `anchor` fixed on screen.
+    public func zoomed(to newScale: CGFloat, around anchor: CGPoint) -> Camera {
+        let clamped = min(max(newScale, 0.1), 4)
+        let model = modelPoint(for: anchor)
+        return Camera(
+            origin: CGPoint(x: model.x - anchor.x / clamped, y: model.y - anchor.y / clamped),
+            scale: clamped)
+    }
+
     /// The model-space rectangle visible in a viewport of the given size.
     public func visibleRect(viewportSize: CGSize) -> CGRect {
         CGRect(

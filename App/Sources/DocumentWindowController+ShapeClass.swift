@@ -1,3 +1,4 @@
+import AppKit
 import CanvasKit
 import MapCore
 import MapRender
@@ -19,10 +20,66 @@ extension DocumentWindowController {
     /// (`Theme.shapeDonor`, ADR-0037), never in a stored hex, so it
     /// respects light/dark and survives theme changes.
     func setNodeShapeClass(box: Bool) {
-        performStyleCommandOnSelection {
-            .setStyle(ids: $0, patch: NodeStylePatch(shape: box ? .roundedRect : .underline))
+        // A node being typed into is a valid target too: a brand-new node
+        // opens in edit mode, which is exactly when the choice matters.
+        let ids = shapeTargets
+        guard !ids.isEmpty else { return }
+        let selection = canvas.selection
+        perform(.setStyle(ids: ids, patch: NodeStylePatch(shape: box ? .roundedRect : .underline))) {
+            _ in selection
         }
+        contextualBar.reposition()
     }
+
+    /// What Box|Line acts on: the node being edited, else the selection.
+    var shapeTargets: [String] {
+        canvas.editingNodeID.map { [$0] } ?? canvas.selection.sorted()
+    }
+
+    /// Format ▸ Switch Box/Line (⌥⌘L): flips the target nodes; a mixed
+    /// selection becomes boxes first.
+    @objc func toggleNodeShapeAction(_ sender: Any?) {
+        guard !shapeTargets.isEmpty else { return }
+        setNodeShapeClass(box: selectionShapeClass() != true)
+    }
+
+    // MARK: the map-wide look (ADR-0050)
+
+    /// The document's Boxes/Lines choice; `nil` = the theme's own mix.
+    var nodeLook: NodeLook? { store?.model.theme?.overrides?.nodeLook }
+
+    /// Draws the whole map in one look: one undo step that stores the
+    /// choice and clears the per-node Box|Line overrides that would
+    /// contradict it. Deliberate shapes (ellipse, cloud, …) stay.
+    func setNodeLook(_ look: NodeLook?) {
+        guard let store else { return }
+        var patch = store.model.theme?.overrides ?? ThemePatch()
+        patch.nodeLook = look
+        var commands: [MapCommand] = [.setThemeOverrides(overrides: patch)]
+        let overridden = store.model.nodes.values
+            .filter { $0.style?.shape == .roundedRect || $0.style?.shape == .underline }
+            .map(\.id).sorted()
+        if !overridden.isEmpty {
+            commands.append(.resetStyle(ids: overridden, keys: [.shape]))
+        }
+        guard look != nodeLook || !overridden.isEmpty,
+            let command = grouped("Node Look", commands)
+        else { return }
+        let selection = canvas.selection
+        perform(command) { _ in selection }
+    }
+
+    /// The Theme menu's look items: the tag indexes `nodeLookChoices`.
+    @objc func setNodeLookAction(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem,
+            let choice = Self.nodeLookChoices[safe: item.tag]
+        else { return }
+        setNodeLook(choice.look)
+    }
+
+    static let nodeLookChoices: [(title: String, look: NodeLook?)] = [
+        ("Boxes", .boxes), ("Lines", .lines), ("Theme's Own Mix", nil),
+    ]
 
     // MARK: the control's state
 
@@ -33,6 +90,7 @@ extension DocumentWindowController {
     func nodeIsBox(_ id: String) -> Bool? {
         guard let store, let node = store.model.nodes[id] else { return nil }
         let theme = ThemeCatalog.shared.theme(for: store.model)
+            .applyingDocumentOverrides(store.model.theme?.overrides)
         let shape =
             node.style?.shape
             ?? theme.scheme(for: currentVariant()).levels.style(forLevel: level(of: id)).shape
@@ -43,7 +101,7 @@ extension DocumentWindowController {
     /// is mixed or empty (the control shows no lit segment).
     func selectionShapeClass() -> Bool? {
         var classes: Set<Bool> = []
-        for id in canvas.selection {
+        for id in shapeTargets {
             guard let isBox = nodeIsBox(id) else { return nil }
             classes.insert(isBox)
         }

@@ -108,7 +108,9 @@ struct GoldenScenarioOneTests {
         try click(ids.alpha1, canvas: canvas)
         #expect(canvas.selection == [ids.alpha1])
         sendKey(to: canvas, "=", modifiers: [.command])
-        #expect(abs(canvas.camera.scale - 1.25) < 0.001)
+        #expect(abs(canvas.cameraDestination.scale - 1.25) < 0.001)
+        // Let the glide land before panning on from it.
+        canvas.moveCamera(to: canvas.cameraDestination, duration: 0)
         canvas.panByScreen(dx: 120, dy: -64)
         let savedCamera = canvas.camera
         let savedDocID = document.model.docID

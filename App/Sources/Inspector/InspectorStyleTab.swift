@@ -58,12 +58,16 @@ struct InspectorStyleTab: View {
     private var emptyState: some View {
         VStack {
             Spacer()
-            Text("Select a node, connection or boundary to style it")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .accessibilityLabel("Select a node, connection or boundary to style it")
+            Text(
+                "Select a node, connection or boundary to style it here. Drawn shapes have their own panel on the canvas."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .accessibilityLabel(
+                "Select a node, connection or boundary to style it here. Drawn shapes have their own panel on the canvas."
+            )
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,6 +101,7 @@ struct InspectorStyleTab: View {
                     Text("Line").tag(Int?(0))
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("Node shape")
                 .accessibilityValue(isBox == nil ? "Mixed" : (isBox! ? "Box" : "Line"))
@@ -264,11 +269,12 @@ struct InspectorStyleTab: View {
         _ title: String, key: NodeStyleKey,
         selection: T?, all: [T], label: @escaping (T) -> String, set: @escaping (T) -> Void
     ) -> some View {
-        let mixed = model.isPresenceMixed(key) || selection == nil && model.hasSelection
+        // No shared value: they differ, or the theme decides.
+        let mixed = selection == nil && model.selectionCount > 1
         return InspectorRow(
             title: title, key: key,
             overridden: model.isOverridden(key),
-            mixed: mixed,
+            mixed: false,
             onReset: { reset(key) },
             control: {
                 Menu {
@@ -277,7 +283,7 @@ struct InspectorStyleTab: View {
                     }
                 } label: {
                     HStack {
-                        Text(selection.map(label) ?? "—")
+                        Text(selection.map(label) ?? (mixed ? "Mixed" : "Theme"))
                             .foregroundStyle(selection == nil ? Color.secondary : Color.primary)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2)
@@ -287,7 +293,7 @@ struct InspectorStyleTab: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .accessibilityLabel(title)
-                .accessibilityValue(selection.map(label) ?? "Mixed")
+                .accessibilityValue(selection.map(label) ?? (mixed ? "Mixed" : "Theme"))
             }
         )
     }
@@ -296,24 +302,21 @@ struct InspectorStyleTab: View {
         _ title: String, key: NodeStyleKey, range: ClosedRange<Double>, set: @escaping (Double) -> Void
     ) -> some View {
         let current = model.value(key) { $0.number(forKey: key) }
+        let missing = model.selectionCount > 1 ? "Mixed" : "Theme"
         return InspectorRow(
             title: title, key: key,
             overridden: model.isOverridden(key),
-            mixed: current == nil,
+            mixed: false,
             onReset: { reset(key) },
             control: {
-                Stepper(
-                    value: Binding(
-                        get: { current ?? range.lowerBound },
-                        set: { set($0) }),
-                    in: range
-                ) {
-                    Text(current.map { String(format: "%.0f", $0) } ?? "Mixed")
-                        .frame(width: 48, alignment: .trailing)
-                        .foregroundStyle(current == nil ? Color.secondary : Color.primary)
-                }
+                NumberStepper(
+                    text: current.map { String(format: "%.0f", $0) } ?? missing,
+                    dimmed: current == nil,
+                    value: Binding(get: { current ?? range.lowerBound }, set: { set($0) }),
+                    range: range
+                )
                 .accessibilityLabel(title)
-                .accessibilityValue(current.map { String(format: "%.0f", $0) } ?? "Mixed")
+                .accessibilityValue(current.map { String(format: "%.0f", $0) } ?? missing)
             }
         )
     }
@@ -324,7 +327,7 @@ struct InspectorStyleTab: View {
         InspectorRow(
             title: title, key: key,
             overridden: model.isOverridden(key),
-            mixed: model.isPresenceMixed(key),
+            mixed: current == nil && model.selectionCount > 1,
             onReset: { reset(key) },
             control: {
                 Toggle(

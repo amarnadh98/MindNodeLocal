@@ -1,11 +1,10 @@
 import AppKit
 import MapRender
+import MapStudy
 import SwiftUI
 
 /// The Settings window's tab catalog (SPEC §5.20 F-SET). Every tab in
-/// the SPEC table appears; rows whose feature is not built yet render
-/// disabled with an honest note, and only rows with behaviour behind
-/// them persist anything. `allCases` is the §14.1 completeness anchor a
+/// the SPEC table appears, with only the rows that do something. `allCases` is the §14.1 completeness anchor a
 /// hosted test asserts against.
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
@@ -53,8 +52,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 }
 
 /// The hosted-SwiftUI Settings content (F-SET): a sidebar-adaptable
-/// tab view. Wired rows write the exact keys the owning features read;
-/// everything else is disabled with the milestone note.
+/// tab view. Rows write the exact keys the owning features read.
 struct SettingsView: View {
     @AppStorage(AppSettings.restoreWindowsKey) private var restoreWindows = true
     @AppStorage(AppSettings.smartTypingKey) private var smartTyping = true
@@ -64,6 +62,13 @@ struct SettingsView: View {
     @AppStorage(AppSettings.quickEntryMenuBarExtraKey) private var menuBarExtra = true
     @AppStorage(AppSettings.quickEntryHotkeyKey) private var quickEntryHotkey =
         HotkeySpec.quickEntryDefault.defaultsString
+
+    @AppStorage(DocumentPreferences.newMapNodeLookKey) private var newMapNodeLook = "boxes"
+
+    @AppStorage(StudyPreferences.newPerDayKey) private var newPerDay = 20
+    @AppStorage(StudyPreferences.reviewsPerDayKey) private var reviewsPerDay = StudyQueue.defaultReviewsPerDay
+    @AppStorage(StudyPreferences.dailyReminderKey) private var reminderOn = false
+    @State private var reminderTime = StudyPreferences.reminderTime()
 
     @State private var selectedTab: SettingsTab = .general
     /// Settings ▸ AI (F-AI-1): the AI slice's own pane, hosted as a tab.
@@ -78,6 +83,8 @@ struct SettingsView: View {
     /// F-STY-5: the theme chosen for the Themes tab's Export row.
     @State private var exportThemeID = BuiltInThemes.defaultID
     @State private var themesStatus = ""
+
+    init(tab: SettingsTab = .general) { _selectedTab = State(initialValue: tab) }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -122,47 +129,36 @@ struct SettingsView: View {
         }
     }
 
-    /// One tab's rows. The wired ones write live behaviour; the rest are
-    /// `UnavailableRow`s with their SPEC label.
+    /// One tab's rows.
     @ViewBuilder
     private func rows(for tab: SettingsTab) -> some View {
         switch tab {
         case .general:
             wiredToggle("Restore windows", isOn: $restoreWindows)
             defaultThemeRow
-            unavailable("Default structure", note: "Only the balanced map structure is built so far.")
-            unavailable("New-document location", note: "New maps stay in the standard Documents flow.")
-            unavailable("Open Library at launch", note: "Open it from Window ▸ Library (⇧⌘L).")
+            Picker("Nodes in new maps", selection: $newMapNodeLook) {
+                Text("Boxes").tag("boxes")
+                Text("Lines").tag("lines")
+                Text("Theme's own mix").tag("theme")
+            }
         case .editing:
             wiredToggle("Smart typing", isOn: $smartTyping)
             wiredToggle("Spell check", isOn: $spellCheck)
-            unavailable("Typing replaces text", note: "Always on in the editor overlay.")
-            unavailable("Node max width", note: "Fixed at the designed 280 pt for now.")
-            unavailable("Default spacing", note: "Layout spacing is the designed default.")
-            unavailable("Animation speed", note: "Motion follows the system Reduce Motion setting.")
         case .appearance:
             wiredToggle("Show minimap", isOn: $showsMinimap)
             wiredToggle("Show status bar", isOn: $showsStatusBar)
-            unavailable("Toolbar style", note: "The unified-compact style is the only one built.")
-            unavailable("Reduced motion override", note: "Follows the system setting for now.")
         case .themes:
             themeManagementRows
         case .shortcuts:
             hotkeyRow
             wiredToggle("Quick Entry in menu bar", isOn: $menuBarExtra)
             inboxRow
-            unavailable("Custom key bindings", note: "Menu commands use the built-in shortcuts only.")
         case .study:
-            unavailable("Daily limits", note: "Study settings are per document in this build.")
-            unavailable("Desired retention", note: "Study settings are per document in this build.")
-            unavailable("Learning steps", note: "Study settings are per document in this build.")
-            unavailable("Reminder time", note: "Set the daily reminder in the Study dashboard.")
+            studyRows
         case .ai:
             EmptyView()  // Hosted by `tabContent(_:)`.
         case .integrations:
-            // Hosted by `tabContent` (IntegrationsView); Reminders sync
-            // is still to come.
-            unavailable("Reminders", note: "Planned in a later milestone.")
+            EmptyView()  // Hosted by `tabContent(_:)`.
         case .updates:
             // SPEC §12/§13 (ADR-0021): off by default; Sparkle reads the
             // same defaults key.
@@ -177,18 +173,17 @@ struct SettingsView: View {
             LabeledContent("Check now") {
                 Button("Check for Updates…") { AppUpdater.shared.checkForUpdates() }
             }
-            unavailable("Beta channel", note: "Only the stable appcast is published.")
         case .advanced:
-            unavailable("Rebuild index", note: "Use Library ▸ Advanced ▸ Rebuild Index.")
             resetTipsRow
-            unavailable("Export diagnostics", note: "Planned in a later milestone.")
-            unavailable("File-format pretty-print", note: "map.json is always written pretty-printed.")
         }
     }
 
     /// The Quick Entry global hotkey (F-SET Shortcuts, F-QEN-1).
     private var hotkeyRow: some View {
-        LabeledContent {
+        // Centred by hand: the recorder has no text baseline to align to.
+        HStack {
+            Text("Quick Entry hotkey")
+            Spacer()
             HotkeyRecorder(
                 current: HotkeySpec(defaultsString: quickEntryHotkey) ?? .quickEntryDefault
             ) { spec in
@@ -196,8 +191,7 @@ struct SettingsView: View {
                     quickEntryHotkey = spec.defaultsString
                 }
             }
-        } label: {
-            Text("Quick Entry hotkey")
+            .fixedSize()
         }
     }
 
@@ -361,14 +355,34 @@ struct SettingsView: View {
         }
     }
 
-    /// A row whose feature is not built: shown, disabled, honest.
-    private func unavailable(_ title: String, note: String) -> some View {
-        LabeledContent(title) {
-            Text("Not available yet")
-                .foregroundStyle(.secondary)
-        }
-        .help(note)
-        .disabled(true)
+    // MARK: F-STD-4 daily limits, F-STD-7 reminder (Study)
+
+    /// The same keys the study queue and the dashboard read.
+    @ViewBuilder
+    private var studyRows: some View {
+        Stepper("New cards a day: \(newPerDay)", value: $newPerDay, in: 0...200, step: 5)
+        Stepper("Reviews a day: \(reviewsPerDay)", value: $reviewsPerDay, in: 0...1000, step: 25)
+        Toggle(
+            "Daily reminder",
+            isOn: Binding(get: { reminderOn }, set: { setReminder($0) }))
+        DatePicker(
+            "Remind me at",
+            selection: Binding(
+                get: { reminderTime },
+                set: { time in
+                    reminderTime = time
+                    UserDefaults.standard.set(time, forKey: StudyPreferences.dailyReminderTimeKey)
+                    if reminderOn { setReminder(true) }
+                }),
+            displayedComponents: .hourAndMinute
+        )
+        .disabled(!reminderOn)
+    }
+
+    /// Turns back off when notifications are not allowed.
+    private func setReminder(_ enabled: Bool) {
+        reminderOn = enabled
+        Task { @MainActor in reminderOn = await StudyReminder.setEnabled(enabled) }
     }
 
     /// Editor preferences live-apply to an open Quick Entry panel.

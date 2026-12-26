@@ -123,7 +123,7 @@ final class FocusFindCoordinator {
     // MARK: Find (F-FOC-3)
 
     func showFindBar(replace: Bool) {
-        guard let controller, let window = controller.window else { return }
+        guard let controller, controller.window != nil else { return }
         controller.canvas.commitEditing(next: .none)
 
         if findBar == nil {
@@ -135,10 +135,8 @@ final class FocusFindCoordinator {
         isFindBarVisible = true
         isReplaceVisible = replace
         bar.setReplaceVisible(replace)
-        if window.contentView !== bar, bar.superview == nil {
-            window.contentView?.addSubview(bar)
-        }
-        positionFindBar()
+        if bar.superview == nil { controller.statusBarHost.addSubview(bar) }
+        controller.relayoutBottomBars()
         if replace {
             bar.query = ""
             setFindQuery("")
@@ -151,6 +149,7 @@ final class FocusFindCoordinator {
         isFindBarVisible = false
         isReplaceVisible = false
         findBar?.removeFromSuperview()
+        controller?.relayoutBottomBars()
         if let canvas {
             canvas.overlays.clearFindHighlights()
         }
@@ -208,7 +207,7 @@ final class FocusFindCoordinator {
         let match = matches[index]
         let command = replaceCommand(for: match, with: replacement, in: model)
         guard let command else { return }
-        controller?.focusFindPerform(command, selecting: [match.nodeID])
+        controller?.focusFindPerform(command, selecting: match.field == .drawing ? [] : [match.nodeID])
         // The store change rebuilt the scene and `sceneDidChange`
         // refreshed the matches; advance from there.
         stepMatch(forwards: true)
@@ -294,6 +293,7 @@ extension FocusFindCoordinator {
         canvas.commitEditing(next: .none)
         closeQuickOpen()
         isZenActive = true
+        controller.drawingChrome.isSuppressed = true
 
         // Chrome: captured generically, tolerated when absent (no
         // toolbar, no split view, no minimap yet — see
@@ -323,9 +323,7 @@ extension FocusFindCoordinator {
             self?.startBrainstormTimer(minutes: minutes)
         }
         zenTimerOverlay = overlay
-        if window.contentView !== overlay, overlay.superview == nil {
-            window.contentView?.addSubview(overlay)
-        }
+        controller.statusBarHost.addSubview(overlay)
         positionZenTimerOverlay()
         announce("Zen mode")
     }
@@ -333,6 +331,7 @@ extension FocusFindCoordinator {
     func exitZenMode() {
         guard isZenActive, let window = controller?.window else { return }
         isZenActive = false
+        controller?.drawingChrome.isSuppressed = false
         zenChrome?.restore()
         zenChrome = nil
         if enteredFullScreenForZen, window.styleMask.contains(.fullScreen) {
@@ -482,6 +481,11 @@ extension FocusFindCoordinator {
         guard let canvas else { return }
         if let index = currentMatchIndex, matches.indices.contains(index) {
             let nodeID = matches[index].nodeID
+            if matches[index].field == .drawing {
+                canvas.board.show(nodeID)
+                return
+            }
+            canvas.board.select([])
             if canvas.scene?.nodes[nodeID] == nil {
                 controller?.focusFindRebuildScene()
             }
@@ -501,7 +505,8 @@ extension FocusFindCoordinator {
         let currentID = currentMatchIndex.flatMap { index in
             matches.indices.contains(index) ? matches[index].nodeID : nil
         }
-        let visibleMatches = Set(matches.map(\.nodeID).filter { canvas.scene?.nodes[$0] != nil })
+        let visibleMatches = Set(
+            matches.filter { $0.field == .drawing || canvas.scene?.nodes[$0.nodeID] != nil }.map(\.nodeID))
         canvas.overlays.showFindHighlights(canvas, matchIDs: visibleMatches, currentID: currentID)
         findBar?.setCount(countLabel())
     }
@@ -531,6 +536,9 @@ extension FocusFindCoordinator {
     private func replaceCommand(for match: FindMatch, with replacement: String, in model: MapModel)
         -> MapCommand?
     {
+        if match.field == .drawing {
+            return FindEngine.replaceCommand(inDrawings: [match], with: replacement, in: model)
+        }
         guard let node = model.nodes[match.nodeID] else { return nil }
         switch match.field {
         case .title:
@@ -543,7 +551,7 @@ extension FocusFindCoordinator {
             let replaced = FindEngine.replacedNote(note, replacing: match.ranges, with: replacement)
             guard replaced != note else { return nil }
             return .setNote(id: match.nodeID, note: replaced)
-        case .tag:
+        case .tag, .drawing:
             return nil
         }
     }
@@ -690,7 +698,12 @@ extension FocusFindCoordinator {
     /// The status strip appeared, disappeared or moved: re-dock the open
     /// find bar above it.
     func layoutForChromeChange() {
-        guard isFindBarVisible else { return }
+        if let overlay = zenTimerOverlay, let host = controller?.statusBarHost, overlay.superview !== host {
+            host.addSubview(overlay)
+            positionZenTimerOverlay()
+        }
+        guard isFindBarVisible, let bar = findBar, let host = controller?.statusBarHost else { return }
+        if bar.superview !== host { host.addSubview(bar) }
         positionFindBar()
     }
 

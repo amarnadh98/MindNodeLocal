@@ -49,10 +49,11 @@ struct HotkeyRecorder: NSViewRepresentable {
             NSLayoutConstraint.activate([
                 button.trailingAnchor.constraint(equalTo: trailingAnchor),
                 button.centerYAnchor.constraint(equalTo: centerYAnchor),
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 2),
+                heightAnchor.constraint(equalTo: button.heightAnchor),
                 label.centerYAnchor.constraint(equalTo: centerYAnchor),
                 label.widthAnchor.constraint(lessThanOrEqualToConstant: 120),
-                button.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
+                button.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
             ])
             show(spec: .quickEntryDefault)
         }

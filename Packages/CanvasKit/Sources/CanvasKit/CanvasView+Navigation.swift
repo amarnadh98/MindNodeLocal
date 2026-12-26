@@ -74,11 +74,13 @@ extension CanvasView {
     /// scale untouched, even when it was already on screen.
     @objc public func jumpToSelectionAction(_ sender: Any?) {
         guard !isEditing, let scene, let frame = selectionFrame(scene) else { return }
-        camera = Camera(
-            origin: CGPoint(
-                x: frame.midX - bounds.midX / camera.scale,
-                y: frame.midY - bounds.midY / camera.scale),
-            scale: camera.scale)
+        let scale = cameraDestination.scale
+        moveCamera(
+            to: Camera(
+                origin: CGPoint(
+                    x: frame.midX - bounds.midX / scale, y: frame.midY - bounds.midY / scale),
+                scale: scale),
+            duration: CameraEasing.fitDuration)
     }
 
     // MARK: the shared navigation step
@@ -142,8 +144,7 @@ extension CanvasView {
     /// the host can follow programmatic selection changes (paste).
     public func scrollSelectionIntoView(margin: CGFloat = 40) {
         guard let scene, let frame = selectionFrame(scene) else { return }
-        camera = SpatialNavigator.scrollIntoView(
-            camera: camera, viewport: bounds.size, frame: frame, margin: margin)
+        reveal(frame, margin: margin, duration: CameraEasing.stepDuration)
     }
 
     /// The union frame of the selection, or nil when nothing selected

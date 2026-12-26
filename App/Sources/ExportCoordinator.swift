@@ -95,6 +95,16 @@ enum ExportCoordinator {
             return Data(PlainTextOutlineIO.exportDocument(model, options: PlainTextExportOptions(indent: indent)).utf8)
         case DocumentFormats.freemind.id:
             return Data(FreeMindIO.exportDocument(model).utf8)
+        case DocumentFormats.excalidraw.id:
+            let scene = scene ?? Self.scene(for: model, variant: variant, theme: theme)
+            let pictures = scene.pictures
+            return try ExcalidrawIO.exportDocument(
+                sketchedMap(scene, model: model) + scene.drawings.map(\.element),
+                pictures: { name in
+                    pictures[name].flatMap {
+                        NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+                    }
+                })
         case DocumentFormats.pdf.id:
             return try PDFExporter.export(
                 scene: scene ?? Self.scene(for: model, variant: variant, theme: theme),
@@ -123,6 +133,42 @@ enum ExportCoordinator {
         default:
             throw DocumentIOError.notImplemented("export of \(format.displayName) is a later slice")
         }
+    }
+
+    /// The mind map as plain drawings (boxes joined by lines), so a page
+    /// opens complete and editable in Excalidraw.
+    static func sketchedMap(_ scene: CanvasScene, model: MapModel) -> [DrawElement] {
+        func hex(_ color: CGColor?) -> String? {
+            guard let color, color.alpha > 0.05,
+                let rgb = NSColor(cgColor: color)?.usingColorSpace(.sRGB)
+            else { return nil }
+            return String(
+                format: "#%02X%02X%02X", Int((rgb.redComponent * 255).rounded()),
+                Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
+        }
+        var result = scene.branches.map { branch in
+            var line = DrawElement(
+                id: "branch-\(branch.childID)", kind: .line,
+                style: DrawStyle(stroke: hex(branch.color) ?? "ink", sloppiness: .clean), seed: 1)
+            line.setPoints([branch.from, branch.to].map { ModelOffset(x: $0.x, y: $0.y) })
+            return line
+        }
+        for id in ExportGeometry.orderedNodeIDs(model: model, content: .wholeMap) {
+            guard let node = scene.nodes[id] else { continue }
+            let fill = hex(node.style.fillColor)
+            result.append(
+                DrawElement(
+                    id: id, kind: node.style.shape == .underline ? .text : .rectangle,
+                    x: node.frame.minX, y: node.frame.minY, width: node.frame.width,
+                    height: node.frame.height, text: node.title.text,
+                    style: DrawStyle(
+                        // Excalidraw draws outline and label in one color.
+                        stroke: hex(node.style.textColor) ?? "ink", fill: fill, fillStyle: .solid,
+                        strokeWidth: 1, sloppiness: .clean, font: .sans,
+                        fontSize: node.style.font.size),
+                    seed: 1))
+        }
+        return result
     }
 
     static func pdfOptions(

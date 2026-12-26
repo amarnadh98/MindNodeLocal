@@ -249,7 +249,9 @@ extension DocumentWindowController {
     /// themes, media, inspector, structure, notes, printing and the
     /// document-safety items, each validating through its own helper.
     private func validateFallbackMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        validateRelationMenuItem(menuItem) ?? validateFocusFindMenuItem(menuItem)
+        validateStyleClipboardMenuItem(menuItem) ?? validateDrawingMenuItem(menuItem) ?? validateRelationMenuItem(
+            menuItem)
+            ?? validateFocusFindMenuItem(menuItem)
             ?? validateThemesMenuItem(menuItem) ?? validateMediaMenuItem(menuItem)
             ?? validateInspectorMenuItem(menuItem) ?? validateStructureMenuItem(menuItem)
             ?? validateNotesMenuItem(menuItem)

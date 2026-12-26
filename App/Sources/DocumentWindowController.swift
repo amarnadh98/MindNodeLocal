@@ -17,6 +17,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     /// §6.3: the contextual floating bar above a settled selection.
     let contextualBar = ContextualBarController()
+    let drawingChrome = DrawingChromeController()
+    /// Where a context menu's Paste goes (model space), while it runs.
+    var pastePoint: CGPoint?
 
     /// F-CNT-1: the persistent Notes sidebar (a trailing split item
     /// beside the inspector) and the detached floating note windows,
@@ -52,7 +55,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     /// F-CAN-8 (ADR-0005): the per-document view-state sidecar store.
     /// Injectable so hosted tests run against a temp directory.
-    var viewStateStore = ViewStateStore(baseURL: ViewStateStore.defaultBaseURL())
+    /// Under test, a folder of its own: a saved zoom or selection must not
+    /// reach the next test, nor the person's own data.
+    var viewStateStore = ViewStateStore(
+        baseURL: MapDocument.isTestHost
+            ? FileManager.default.temporaryDirectory.appending(path: "ArborTests-ViewState/\(UUID().uuidString)")
+            : ViewStateStore.defaultBaseURL())
 
     /// How long a camera/selection change waits before the view state
     /// persists (F-CAN-8); injectable so tests don't wait a real second.
@@ -139,6 +147,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         inspector.host = self
         contextualBar.attach(to: self)
         notesSidebar.attach(self)
+        watchUndo()
 
         canvas.onEffectiveAppearanceChange = { [weak self] in
             self?.updateScene(preserveCamera: true)
@@ -187,8 +196,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         // change re-presents it after the settle delay.
         canvas.onEditingDraftChange = { [weak self] id, title in
             self?.editingDraftTitle = (id, title)
-            self?.contextualBar.dismiss()
             self?.updateDraftScene()
+            self?.canvas.revealEditingNode()
+            self?.contextualBar.selectionDidChange()
         }
         canvas.onCreateFloatingNode = { [weak self] point in
             self?.createFloatingNode(at: point)
@@ -279,6 +289,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// and the window reaches its real content size once shown — so the
     /// first scene build and fit run here, not in `init`.
     override func showWindow(_ sender: Any?) {
+        openContent { super.showWindow(sender) }
+    }
+
+    /// A window macOS brings back at launch is ordered in by AppKit and
+    /// never gets `showWindow`: load its content all the same, leaving
+    /// the restored window order alone.
+    func windowWasRestored() {
+        guard canvas.scene == nil else { return }
+        openContent {}
+    }
+
+    private func openContent(_ orderIn: () -> Void) {
         // F-CAN-3: seed the placeholder root before the first scene
         // build, so a brand-new document opens with its centred root
         // already editing.
@@ -286,13 +308,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if canvas.scene == nil {
             updateScene(preserveCamera: false)
         }
-        // M4: the outline pane builds its rows before it can be shown
-        // (⌘2/⌘3 or a restored active view).
-        outlineController.reloadPreservingSelection()
+        refreshOutline()
         // F-DOC-4: a document from a newer app version shows its
         // read-only banner from the first frame.
         installReadOnlyBannerIfNeeded()
-        super.showWindow(sender)
+        orderIn()
         // The inspector's first install (persisted preference) and
         // snapshot; later refreshes ride selection and model changes.
         inspectorWindowDidShow()
@@ -305,7 +325,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if restoreViewState() {
             canvas.needsInitialFit = false
         } else if canvas.needsInitialFit {
-            canvas.zoomToFit()
+            canvas.showOpeningView(mainTopic: store?.model.roots.first)
             canvas.needsInitialFit = false
         }
         if let rootID = placeholderRootID {
@@ -341,7 +361,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// text.
     private func seedUntitledPlaceholderRoot() -> String? {
         guard let mapDocument = document as? MapDocument else { return nil }
-        guard mapDocument.fileURL == nil, mapDocument.model.roots.isEmpty else { return nil }
+        guard mapDocument.fileURL == nil, mapDocument.model.roots.isEmpty,
+            !mapDocument.startsAsDiagram, mapDocument.model.drawings == nil
+        else { return nil }
         var model = mapDocument.model
         let root = Node(id: UUID().uuidString)
         model.nodes[root.id] = root
@@ -370,6 +392,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// A map pinned to Light or Dark takes its window along, so the bars
+    /// floating over the canvas stay readable on it.
+    private func matchWindowToMapAppearance(_ mode: AppearanceMode?) {
+        let name: NSAppearance.Name? =
+            switch mode {
+            case .light: .aqua
+            case .dark: .darkAqua
+            case .auto, .none: nil
+            }
+        guard let window, window.appearance?.name != name else { return }
+        window.appearance = name.flatMap(NSAppearance.init(named:))
+    }
+
     /// The AI ghost probe rebuild needs the same variant the canvas
     /// shows (AIController).
     var effectiveThemeVariant: ThemeVariant {
@@ -384,6 +419,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// per-document scene cache for the incremental path.
     func updateScene(preserveCamera: Bool) {
         guard let mapDocument = document as? MapDocument else { return }
+        matchWindowToMapAppearance(mapDocument.model.appearance)
         // F-FOC (find): the rendering model may temporarily unfold the
         // current match's folded ancestors — a view-level value copy,
         // never the document's model (FocusFindCoordinator).
@@ -423,6 +459,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         minimap?.scene = scene
         // The scene's source model, for drag-target resolution (F-EDT-5).
         canvas.dragModel = model
+        drawingChrome.refresh()
         if preserveCamera {
             canvas.camera = previousCamera
         } else {
@@ -512,10 +549,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         canvas.pruneSelection()
         canvas.pruneBoundarySelection()
-        outlineController.reloadPreservingSelection()
+        refreshOutline()
         // F-TAG-3: the filter bar's document-driven popups (tags,
         // types, saved filters) follow the change.
         mediaCoordinator.refreshFilterBar()
+        drawingChrome.refresh()
         // The inspector follows every store change (theme, appearance,
         // structure, style edits included).
         inspector.refresh()
@@ -661,6 +699,7 @@ extension DocumentWindowController {
     @discardableResult
     func addCommand(
         inheritingSide: Bool = false,
+        sideFor: ((String) -> SidePin?)? = nil,
         shapeFor: ((String) -> NodeShape?)? = nil,
         _ make: (String, Node) -> MapCommand
     ) -> String? {
@@ -668,7 +707,9 @@ extension DocumentWindowController {
         let nodes = anchors.map { anchor in
             var node = Node(id: UUID().uuidString)
             if inheritingSide {
-                node.side = store?.model.nodes[anchor]?.side
+                node.side = store?.model.nodes[anchor]?.side ?? shownSide(of: anchor)
+            } else {
+                node.side = sideFor?(anchor)
             }
             if let shape = shapeFor?(anchor) {
                 node.style = NodeStylePatch(shape: shape)
@@ -681,7 +722,7 @@ extension DocumentWindowController {
         }
         let created = Set(nodes.map(\.id))
         if let command = grouped("Add Node", commands) {
-            perform(command) { _ in created }
+            perform(holdingSides(around: anchors, command)) { _ in created }
             if created.count == 1, let newID = created.first {
                 canvas.beginEditing(nodeID: newID)
                 return newID
@@ -703,6 +744,10 @@ extension DocumentWindowController {
         // F-REL-1: ⌫ on a selected connection deletes the connection,
         // not a node.
         if deleteConnectionSelection() { return }
+        if !board.selection.isEmpty {
+            board.deleteSelection()
+            return
+        }
         // F-REL-2: the same for a selected boundary's outline.
         if deleteBoundarySelection() { return }
         guard let store, !canvas.selection.isEmpty else { return }
@@ -734,6 +779,10 @@ extension DocumentWindowController {
 
     @objc func duplicateAction(_ sender: Any?) {
         guard !canvas.isEditing, let store else { return }
+        if !board.selection.isEmpty {
+            board.duplicateSelection()
+            return
+        }
         var commands: [MapCommand] = []
         var copyRoots: [String] = []
         for id in topmostSelectedIDs(in: store.model) {
@@ -754,7 +803,7 @@ extension DocumentWindowController {
         let detachable = selectedIDs.filter { store.model.nodes[$0]?.parent != nil }
         let commands = detachable.map { MapCommand.detach(id: $0) }
         if let command = grouped("Move Node", commands) {
-            performKeepingSelection(command)
+            performKeepingSelection(keepingDrawingsClear(command))
         }
     }
 
@@ -824,6 +873,7 @@ extension DocumentWindowController {
             canvas.nodeTextEditor.selectAllText()
             return
         }
+        if selectAllDrawings() { return }
         canvas.setSelection(canvas.scene.map { Set($0.nodes.keys) } ?? [])
     }
 

@@ -169,6 +169,58 @@ struct MinimapViewTests {
         #expect(!minimap.isHidden)
     }
 
+    /// What is brought into view is not brought in under the minimap.
+    @Test func revealingKeepsClearOfTheMinimap() {
+        let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        view.camera = Camera(origin: .zero, scale: 1)
+        let minimap = NSRect(x: 708, y: 460, width: 180, height: 128)
+        let overlay = MinimapView(frame: minimap)
+        view.addSubview(overlay)
+        overlay.isHidden = false
+        for start in [CGPoint(x: 760, y: 500), CGPoint(x: 1200, y: 900), CGPoint(x: 660, y: 575)] {
+            view.camera = Camera(origin: .zero, scale: 1)
+            let node = CGRect(origin: start, size: CGSize(width: 90, height: 34))
+            view.reveal(node)
+            let shown = node.offsetBy(dx: -view.camera.origin.x, dy: -view.camera.origin.y)
+            #expect(!shown.intersects(minimap))
+            #expect(view.bounds.contains(shown))
+        }
+        // One that is clear already stays where it is.
+        view.camera = Camera(origin: .zero, scale: 1)
+        view.reveal(CGRect(x: 300, y: 300, width: 90, height: 34))
+        #expect(view.camera.origin == .zero)
+    }
+
+    /// A map too big to fit opens on its main topic, readable, and its
+    /// speck-sized nodes still show in the minimap.
+    @Test func aHugeMapOpensReadableWithAMinimap() throws {
+        var model = MapModel(docID: "big")
+        model.nodes["r"] = Node(id: "r", title: NodeTitle(text: "Main"))
+        model.roots = ["r"]
+        for index in 0..<900 {
+            let id = "n\(index)"
+            model.nodes[id] = Node(id: id, parent: "r", title: NodeTitle(text: "Detail"))
+            model.nodes["r"]?.children.append(id)
+        }
+        let scene = SceneGeometry.build(model: model, variant: .light, measurer: SceneRenderer.sharedMeasurer)
+        let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        view.scene = scene
+        view.showOpeningView(mainTopic: "r")
+        let root = try #require(scene.nodes["r"]?.frame)
+        let middle = view.camera.screenPoint(for: CGPoint(x: root.midX, y: root.midY))
+        #expect(view.camera.scale >= 0.35)
+        #expect(hypot(middle.x - 450, middle.y - 300) < 1)
+
+        let minimap = MinimapView(frame: NSRect(origin: .zero, size: MinimapView.defaultSize))
+        minimap.scene = scene
+        let image = try #require(minimap.sceneImage?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let inked = (0..<bitmap.pixelsHigh).filter { row in
+            (0..<bitmap.pixelsWide).contains { (bitmap.colorAt(x: $0, y: row)?.alphaComponent ?? 0) > 0.3 }
+        }
+        #expect(inked.count > bitmap.pixelsHigh / 2)
+    }
+
     @Test func snapshotRebuildsOnlyWhenTheSceneChanges() throws {
         let (minimap, _) = try makeMinimap()
         #expect(minimap.sceneImage != nil)
@@ -207,6 +259,42 @@ struct MinimapViewTests {
 /// the viewport rect over a deterministic solid background.
 @MainActor
 struct MinimapDrawingTests {
+    /// What is below on the map is below in the minimap, where the
+    /// viewport rect and clicks expect it.
+    @Test func theMapIsTheRightWayUp() throws {
+        var model = sceneModel()
+        let nodes = SceneGeometry.build(model: model, variant: .light, measurer: SceneRenderer.sharedMeasurer).bounds
+        let low = DrawElement(
+            id: "low", kind: .rectangle, x: nodes.midX - 100, y: nodes.maxY + 300, width: 200, height: 100,
+            style: DrawStyle(fill: "blue"), seed: 1)
+        model.drawings = [low]
+        let scene = SceneGeometry.build(model: model, variant: .light, measurer: SceneRenderer.sharedMeasurer)
+        let minimap = MinimapView(frame: NSRect(origin: .zero, size: MinimapView.defaultSize))
+        minimap.effectView.isHidden = true
+        minimap.scene = scene
+        minimap.camera = Camera(origin: CGPoint(x: 100_000, y: 100_000), scale: 1)
+        minimap.viewportSize = CGSize(width: 400, height: 400)
+        #expect(minimap.isHidden, "it would crowd a small view")
+        minimap.viewportSize = CGSize(width: 900, height: 305)
+        #expect(minimap.isHidden, "nor a wide, short one")
+        minimap.viewportSize = CGSize(width: 800, height: 600)
+        #expect(!minimap.isHidden)
+        let image = try #require(minimap.bitmapImageRepForCachingDisplay(in: minimap.bounds))
+        minimap.cacheDisplay(in: minimap.bounds, to: image)
+        let scale = CGFloat(image.pixelsWide) / minimap.bounds.width
+        let center = try #require(minimap.projection).point(for: CGPoint(x: low.x + 100, y: low.y + 50))
+        #expect(center.y > minimap.bounds.midY)
+        // Rows of the picture, from the top, where the box's blue is.
+        let blue = (0..<image.pixelsHigh).filter { y in
+            guard let color = image.colorAt(x: Int(center.x * scale), y: y)?.usingColorSpace(.sRGB) else {
+                return false
+            }
+            return color.blueComponent > color.redComponent + 0.1
+        }
+        let middle = CGFloat(try #require(blue.first) + (try #require(blue.last))) / 2 / scale
+        #expect(abs(middle - center.y) < 3, "drawn at \(middle), belongs at \(center.y)")
+    }
+
     @Test func hostedMinimapDrawsSceneRectsAndViewport() throws {
         let scene = SceneGeometry.build(
             model: sceneModel(), variant: .light, measurer: SceneRenderer.sharedMeasurer)

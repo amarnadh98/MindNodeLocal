@@ -269,9 +269,9 @@ struct StructuralCommandTests {
         // Help ▸ Keyboard Shortcuts walks the live menu, so the new
         // bindings appear with no curated duplicate.
         let entries = ShortcutsSheet.menuEntries(from: menu)
-        #expect(entries.contains { $0.action == "Balance Map" && $0.shortcut == "⌥⌘b" })
-        #expect(entries.contains { $0.action == "Reset Position" && $0.shortcut == "⌃⌘r" })
-        #expect(entries.contains { $0.action == "Alphabetically" && $0.shortcut == "⌃⌥⌘a" })
+        #expect(entries.contains { $0.action == "Balance Map" && $0.shortcut == "⌥⌘B" })
+        #expect(entries.contains { $0.action == "Reset Position" && $0.shortcut == "⌃⌘R" })
+        #expect(entries.contains { $0.action == "Alphabetically" && $0.shortcut == "⌃⌥⌘A" })
     }
 
     // MARK: helpers

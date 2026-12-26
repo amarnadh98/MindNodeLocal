@@ -36,7 +36,7 @@ public enum ImageExporter {
     ) throws -> Result {
         let export = ExportGeometry.content(
             scene: scene, model: model, content: content, margin: options.margin)
-        guard !export.nodes.isEmpty else { throw SceneExportError.emptyScene }
+        guard !export.isEmpty else { throw SceneExportError.emptyScene }
 
         let pixelSize = outputPixelSize(for: export.bounds, options: options)
         let renderScale = pixelSize.width / export.bounds.width

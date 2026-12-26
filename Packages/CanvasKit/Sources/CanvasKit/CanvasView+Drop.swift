@@ -315,7 +315,7 @@ extension CanvasView {
         if let image = CanvasDropClassifier.imageData(from: pasteboard),
             let url = Self.writeTemporary(image.data, ext: image.ext)
         {
-            onDropFiles?([url], targetID)
+            onDropFiles?([url], targetID, modelPoint)
             return true
         }
         let files = CanvasDropClassifier.fileURLs(from: pasteboard)
@@ -328,7 +328,7 @@ extension CanvasView {
             if let text = CanvasDropClassifier.text(fromFileURLs: files) {
                 onDropText?(text.text, text.format, targetID, modelPoint)
             } else {
-                onDropFiles?(files, targetID)
+                onDropFiles?(files, targetID, modelPoint)
             }
             return true
         }

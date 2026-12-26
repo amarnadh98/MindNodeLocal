@@ -144,6 +144,12 @@ targets:
             LSItemContentTypes:
               - org.xmind.xmind
             NSDocumentClass: $(PRODUCT_MODULE_NAME).MapDocument
+          - CFBundleTypeName: Excalidraw Drawing
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.excalidraw.excalidraw
+            NSDocumentClass: $(PRODUCT_MODULE_NAME).MapDocument
           - CFBundleTypeName: MindNode Document
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -219,6 +225,13 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - xmind
+          - UTTypeIdentifier: com.excalidraw.excalidraw
+            UTTypeDescription: Excalidraw Drawing
+            UTTypeConformsTo:
+              - public.json
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - excalidraw
           - UTTypeIdentifier: com.mindnode.mindnode
             UTTypeDescription: MindNode Document
             UTTypeConformsTo:

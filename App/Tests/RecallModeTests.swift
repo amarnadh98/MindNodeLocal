@@ -342,6 +342,36 @@ struct StudyDashboardSnapshotTests {
         #expect(snapshot.totalCards == 5)
     }
 
+    @Test func allMapsAddUp() throws {
+        func studied(_ title: String) throws -> MapDocument {
+            let (document, controller) = try GoldenScenarioThreeTests.makeShownUntitledDocument()
+            let root = try #require(document.model.roots.first)
+            controller.canvas.nodeTextEditor.insertText(title)
+            controller.canvas.commitEditing(next: .none)
+            try document.store.perform(
+                .addChild(
+                    parent: root, index: nil,
+                    node: Node(id: "deck", title: NodeTitle(text: "Deck"), study: NodeStudy(deck: true))))
+            try document.store.perform(
+                .addChild(parent: "deck", index: nil, node: Node(id: "a", title: NodeTitle(text: "a"), note: "answer")))
+            let card = try #require(CardExtractor.extract(from: document.model).first { $0.id == "a" })
+            document.grade(card: card, grade: .good, now: Date().addingTimeInterval(-3_600))
+            return document
+        }
+        let first = try studied("Caching")
+        defer { first.close() }
+        let second = try studied("Queues")
+        defer { second.close() }
+        let one = DashboardSnapshot(of: [StudySource(first)], scope: .allMaps)
+        let both = DashboardSnapshot(of: [StudySource(first), StudySource(second)], scope: .allMaps)
+        #expect(one.dueToday == 1 && both.dueToday == 2)
+        #expect(both.totalCards == one.totalCards * 2)
+        #expect(both.heatmap.reduce(0, +) == 2 && both.streak == 1)
+        #expect(both.forecast.reduce(0, +) == 2)
+        #expect(abs((both.retention ?? 0) - (one.retention ?? 1)) < 0.001)
+        #expect(both.decks.map(\.due) == [1, 1])
+    }
+
     @Test func reminderTimeDefaultsToNineAndReadsThePreference() throws {
         let suiteName = "recal-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

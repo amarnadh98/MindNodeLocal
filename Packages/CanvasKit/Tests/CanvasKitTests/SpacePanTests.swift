@@ -300,4 +300,20 @@ struct SpacePanTests {
         #expect(!harness.view.isSpacePanArmed)
         #expect(!harness.view.isEditing)
     }
+
+    @Test func aLostSpaceReleaseDoesNotLeaveTheHandStuck() throws {
+        let view = CanvasView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let window = NSWindow(
+            contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.keyDown(with: try Self.spaceKey(.keyDown))
+        #expect(view.isSpacePanArmed)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(!view.isSpacePanArmed)
+        view.keyDown(with: try Self.spaceKey(.keyDown))
+        view.keyDown(with: try Self.key("v", []))
+        #expect(!view.isSpacePanArmed)
+    }
 }

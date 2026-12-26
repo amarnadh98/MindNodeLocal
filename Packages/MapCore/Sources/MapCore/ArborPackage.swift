@@ -313,9 +313,19 @@ public enum Migrations {
             return v4ToV5(model)
         case 5:
             return v5ToV6(model)
+        case 6:
+            return v6ToV7(model)
         default:
             return model
         }
+    }
+
+    /// v6 → v7: `MapModel.drawings` (ADR-0049) is optional; nothing to
+    /// back-fill.
+    static func v6ToV7(_ model: MapModel) -> MapModel {
+        var migrated = model
+        migrated.formatVersion = 7
+        return migrated
     }
 
     /// v1 → v2: `Node.paletteIndex` (ADR-0009) stores the branch palette

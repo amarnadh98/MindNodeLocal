@@ -189,10 +189,46 @@ struct CanvasPerformanceTests {
             let elapsedSeconds = elapsed(since: start)
             decoratedBest = min(decoratedBest ?? elapsedSeconds, elapsedSeconds)
         }
-        let decoratedKeystroke = try #require(decoratedBest)
+        let decoratedRebuild = try #require(decoratedBest)
+        print(
+            "perf full rebuild (5k, tasks on 25% of nodes, best of 10): \(format(decoratedRebuild))"
+                + " — rebuild + grid + layer diff apply with decorations")
+
+        // The same map typed into the way the app does it: incrementally.
+        let decoratedCache = SceneBuildCache(variant: .light)
+        let typedScene = SceneGeometry.build(
+            model: decorated, cache: decoratedCache, variant: .light, measurer: measurer)
+        var typedGrid = grid(for: typedScene)
+        var typedStart = ApplyContext(
+            scene: typedScene, grid: typedGrid, camera: workingCamera, viewport: viewport)
+        typedStart.backingScale = 1
+        typedStart.animated = false
+        typedStart.selectionColor = accent
+        tree.apply(typedStart)
+        var typedBest: Double?
+        for _ in 0..<10 {
+            decorated.nodes["n600"]?.title = NodeTitle(
+                text: "Node 600 retitled \(Int.random(in: 0..<1000))")
+            let start = DispatchTime.now()
+            let next = SceneGeometry.update(
+                model: decorated, cache: decoratedCache, variant: .light, measurer: measurer,
+                dirty: ["n600"])
+            var context = ApplyContext(
+                scene: next, grid: typedGrid, camera: workingCamera, viewport: viewport)
+            context.backingScale = 1
+            context.animated = false
+            context.reduceMotion = false
+            context.selectionColor = accent
+            for id in tree.apply(context).nodes.keys {
+                if let frame = next.nodes[id]?.frame { typedGrid.update(id: id, frame: frame) }
+            }
+            let elapsedSeconds = elapsed(since: start)
+            typedBest = min(typedBest ?? elapsedSeconds, elapsedSeconds)
+        }
+        let decoratedKeystroke = try #require(typedBest)
         print(
             "perf keystroke (5k, tasks on 25% of nodes, best of 10): \(format(decoratedKeystroke))"
-                + " — rebuild + grid + layer diff apply with decorations")
+                + " — incremental update + grid delta + layer diff apply")
 
         #if !DEBUG
             // §11.8's 8 ms keystroke→relayout→paint budget, now enforced:
@@ -209,16 +245,15 @@ struct CanvasPerformanceTests {
                     keystroke < 0.008,
                     "SPEC §11.8 keystroke→relayout→paint budget (8 ms): \(format(keystroke))"
                 )
-                // The decorated stress map (25% of 5k nodes are tasks)
-                // additionally pays the O(n) TaskProgress pass and the
-                // per-node decoration layout on every full rebuild;
-                // incremental relayout (§11.3) is what brings it to the
-                // 8 ms target. The guard pins today's ~15 ms plus
-                // headroom.
                 #expect(
-                    decoratedKeystroke < 0.020,
-                    "decorated keystroke regression guard (SPEC §11.8 target is 8 ms): \(format(decoratedKeystroke))"
+                    decoratedKeystroke < 0.008,
+                    "SPEC §11.8 keystroke budget on a task-heavy map (8 ms): \(format(decoratedKeystroke))"
                 )
+                // Undo of a large change, a theme or a filter switch
+                // rebuilds the whole scene; it should stay near a frame.
+                #expect(
+                    decoratedRebuild < 0.020,
+                    "full rebuild regression guard: \(format(decoratedRebuild))")
                 #expect(
                     coldOpen < 0.300,
                     "SPEC §11.8 open 5k document to first paint budget: \(format(coldOpen))")
@@ -300,6 +335,11 @@ struct CanvasPerformanceTests {
         }
         print(
             "perf relation pan frame (5k + overlays, best of 120): \(format(try #require(panBest)))")
+        #if !DEBUG
+            if ProcessInfo.processInfo.environment["CI"] == nil {
+                #expect(try #require(panBest) < 1.0 / 120, "SPEC §11.8 pan budget: 120 fps with every node visible")
+            }
+        #endif
 
         // --- The keystroke loop: one title change, full rebuild, diff
         // apply — first relation-free, then with the overlays, so the

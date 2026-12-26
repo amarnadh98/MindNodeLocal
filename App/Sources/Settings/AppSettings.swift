@@ -1,9 +1,8 @@
 import Foundation
 
 /// UserDefaults keys (SPEC §5.20 F-SET). Only rows whose behaviour
-/// exists read a key here; features not built yet have NO key at all —
-/// the Settings window shows them disabled instead of persisting a
-/// preference nothing would honor. Keys owned by earlier slices keep
+/// exists read a key here; features not built yet have NO key at all
+/// and no row in the Settings window. Keys owned by earlier slices keep
 /// their original spellings (`ShowsMinimap`, the export sheet's
 /// last-choice) so the settings row drives the same storage the menus
 /// already use.

@@ -13,6 +13,8 @@ import MapCore
 /// mode change; only the first responder moves to whichever pane is
 /// visible.
 extension DocumentWindowController {
+    static let narrowestOutline: CGFloat = 220
+
     /// Wires the outline pane to this document's store and the live
     /// scene. Called once from `init` (the document itself is wired
     /// lazily through `documentProvider`).
@@ -39,6 +41,12 @@ extension DocumentWindowController {
             }
         }
 
+        canvas.nodeTextEditor.editsElsewhere = { [weak self] id in
+            guard let self, self.activeViewMode == .outline else { return false }
+            self.outlineController.beginEditing(rowID: id, selectAllText: true)
+            return self.outlineController.editingRowID == id
+        }
+
         documentSplitView.isVertical = true
         documentSplitView.dividerStyle = .thin
         documentSplitView.delegate = self
@@ -48,23 +56,40 @@ extension DocumentWindowController {
     /// F-CAN-8 view-state sidecar (`CanvasViewState.activeView`).
     func applyViewMode(_ mode: ViewMode) {
         guard let window else { return }
-        if mode == .sideBySide, documentSplitView.arrangedSubviews.isEmpty {
-            documentSplitView.addArrangedSubview(outlineController.view)
-            documentSplitView.addArrangedSubview(canvas)
-            outlineController.view.translatesAutoresizingMaskIntoConstraints = false
+        // Words still being typed go along to the next view.
+        outlineController.commitEditingSession()
+        if activeViewMode == .sideBySide, mode != .sideBySide {
+            lastOutlinePaneWidth = max(outlineController.view.frame.width, Self.narrowestOutline)
         }
-        if mode != .sideBySide, let outlinePane = documentSplitView.arrangedSubviews.first {
-            lastOutlinePaneWidth = outlinePane.frame.width
-        }
+        let mapWasAway = activeViewMode == .outline && mode != .outline
         activeViewMode = mode
+        if mode != .map, outlineController.isStale {
+            refreshOutline()
+            canvasSelectionDidChange(canvas.selection)
+        }
         switch mode {
         case .map:
             setMainContentView(canvas)
         case .outline:
             setMainContentView(outlineController.view)
         case .sideBySide:
+            // Showing one pane alone took it out of the split view.
+            for pane in [outlineController.view, canvas] {
+                pane.removeFromSuperview()
+                documentSplitView.addArrangedSubview(pane)
+            }
+            // A resized window widens the map, not the outline.
+            documentSplitView.setHoldingPriority(.defaultLow + 1, forSubviewAt: 0)
             setMainContentView(documentSplitView)
+            window.contentView?.layoutSubtreeIfNeeded()
+            documentSplitView.setPosition(lastOutlinePaneWidth, ofDividerAt: 0)
         }
+        // What was picked or added in the outline is there on the map.
+        if mapWasAway {
+            window.contentView?.layoutSubtreeIfNeeded()
+            canvas.revealSelection()
+        }
+        contextualBar.selectionDidChange()
         // The visible pane owns the keyboard (except while an editing
         // session keeps its own first responder).
         if window.isVisible {
@@ -78,6 +103,13 @@ extension DocumentWindowController {
         relayoutBottomBars()
         syncViewSwitcher()
         scheduleViewStateSave()
+    }
+
+    /// The outline follows the model while it shows. Behind the map it only
+    /// notes that it is out of date: its rows cost as much as the map itself.
+    func refreshOutline() {
+        outlineController.isStale = activeViewMode == .map
+        if !outlineController.isStale { outlineController.reloadPreservingSelection() }
     }
 
     @objc func showMapViewAction(_ sender: Any?) {
@@ -115,6 +147,10 @@ extension DocumentWindowController {
     func canvasSelectionDidChange(_ ids: Set<String>) {
         scheduleViewStateSave()
         guard !isSyncingSelection else { return }
+        guard activeViewMode != .map else {
+            outlineController.isStale = true
+            return
+        }
         isSyncingSelection = true
         outlineController.setSelectionFromCanvas(ids)
         isSyncingSelection = false
@@ -142,7 +178,7 @@ extension DocumentWindowController: NSSplitViewDelegate {
         // The outline pane: a comfortable sidebar, never collapsed
         // (⌘2 is the full-width mode) and never wider than a third.
         let width = splitView.bounds.width
-        return min(max(proposedPosition, 220), width * 0.45)
+        return min(max(proposedPosition, Self.narrowestOutline), width * 0.45)
     }
 
     /// Dragging the divider re-wraps the outline's rows (F-OUT-5): the

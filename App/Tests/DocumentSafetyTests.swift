@@ -98,7 +98,8 @@ struct DocumentSafetyTests {
         // The truth-telling: the window carries the banner, the mutating
         // and saving menu items disable, the browsing items stay live.
         let controller = try shownController(of: document)
-        #expect(controller.readOnlyBanner != nil)
+        let banner = try #require(controller.readOnlyBanner)
+        #expect(banner.superview === controller.canvas && banner.frame.minY == 0)
         #expect(
             !controller.validateMenuItem(
                 item("Add Child", action: #selector(DocumentWindowController.addChildAction(_:)))))

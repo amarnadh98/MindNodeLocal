@@ -36,7 +36,7 @@ public enum PDFExporter {
         case .map(let content):
             let export = ExportGeometry.content(
                 scene: scene, model: model, content: content, margin: options.margin)
-            guard !export.nodes.isEmpty else { throw SceneExportError.emptyScene }
+            guard !export.isEmpty else { throw SceneExportError.emptyScene }
             let data = try renderMap(export, options: options, measurer: measurer)
             guard options.includeBookmarks else { return data }
             return addBookmarks(to: data, model: model, content: content, export: export, title: options.title)

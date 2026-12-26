@@ -1,6 +1,87 @@
 # Changelog
 
 ## Unreleased
+### Added (hand-drawn diagrams, F-DRW, ADR-0049)
+- **Draw architecture diagrams on the same canvas as the mind map.** File ▸ New Diagram (⇧⌘N), a floating tool palette, a Draw menu and single-letter keys: eleven shapes (database, queue, cloud, person, …), arrows that attach to shapes or mind-map nodes and follow them, pen, text and sticky notes, hachure and solid fills, snapping guides, align, group, lock and z-order. Undo, light and dark, VoiceOver and read-only documents are covered.
+- **Excalidraw files** open, paste and export. Exporting also writes the mind map as editable boxes and lines. Published shape libraries keep their filled outlines, rounded corners and borderless shapes, and words from other fonts are never cut off. Closed lines can be filled, and filled shapes can go without an outline.
+- **Labels on arrows and lines.** Double-click one or press ⏎; the line opens a gap for the words, and they follow it as it re-routes, also in exports and Excalidraw files.
+- **Frames** (F): a titled boundary around part of a diagram. Moving, copying or aligning it takes its contents along; Excalidraw frames open as frames.
+- **Pictures in diagrams.** Drop, paste or insert an image (Draw ▸ Insert Picture…); it takes arrows and a caption, shows in every export, and travels to and from Excalidraw files.
+- **Find and Replace search drawings too**: shapes, arrow labels, frame titles and captions.
+- **Right-click menus** on nodes, connections, boundaries, drawings and the empty canvas.
+- **Change Shape**: turn a box into a database, a cloud, … without redrawing it.
+- **Copy Style and Paste Style** (⌥⌘C / ⌥⌘V) for nodes and drawings.
+- **Starter diagrams**: web app, microservices, event pipeline, flowchart and sequence, on a blank page and in Draw ▸ Insert Diagram.
+- **Rotation** for shapes, text and pictures: drag the round handle, or use Draw ▸ Rotate.
+- **Mermaid diagrams paste as drawings.** Copy a flowchart, sequence, database, class or state diagram from a README or an AI answer and press ⌘V: it arrives laid out, hand-drawn and editable (also Draw ▸ Insert Diagram ▸ Mermaid from Clipboard).
+- **My Shapes**: keep drawings for reuse in any document, and import Excalidraw library files.
+- Opening a file replaces an untouched blank map instead of leaving its window behind.
+- Side by Side shows the outline at a usable width, and keeps both panes after visiting another view.
+- The inspector shows the values a node takes from its theme instead of "Mixed", steps from them, and fits its pane; color swatches wrap.
+- Text typed into a node sits exactly where the finished title will, at every zoom: no jump when editing starts or ends, and letters zoom with the node.
+- VoiceOver and Voice Control can select a node: the map now follows. They no longer find drawing tools and starter diagrams that are hidden.
+- The pen keeps the shape of fast handwriting: every point the mouse reports is drawn, even while a big diagram is busy, and only a small tremble is smoothed. Letting go of a stroke or a shape in a big diagram works out only what changed.
+- Study cards are centred, scroll when long, and show where they sit on the map; the window can be resized. Quick grading no longer mixes two cards' answers, and a map without cards says how to get some.
+- Nodes added to a tree while it hung under another no longer vanish from the canvas when it is detached again.
+- Dropping a shape in a large diagram no longer freezes for a moment.
+- Selecting all of a large diagram shows one frame around it instead of an outline around every item.
+- An imported diagram is named after its file, and the hint in a new node is easier to read.
+- New nodes and nodes reached with the arrow keys stay clear of the drawing tools and the minimap.
+- Adding, selecting and undoing are quicker in big maps: a hidden outline no longer updates with every change.
+- A big map opens on its main topic at a readable size instead of a tiny overview, and the minimap shows it.
+- Tips leave by themselves after a few seconds instead of covering the map until dismissed, and do not repeat.
+- The library has a standard search field and a clear grid/list switch.
+- Detaching a branch no longer drops it on top of a drawing: it settles beside it.
+- Zoom to Fit keeps the map clear of the drawing tools.
+- A connection's label stands beside its line when the line is too short to show around it.
+- The library, its Concept Index and Study Due no longer list drafts of unsaved maps.
+- Cards studied with Study Document or Study Branch come back when due, even outside a study deck.
+- Study dashboard: covers all your maps, or just the one in front.
+- Study dashboard: half a year of activity, even tile titles, and words instead of an empty forecast chart.
+- The minimap steps aside in a view too small for it.
+- Undo and redo bring the map back into view when it would be left off screen.
+- Icons that macOS doesn't have no longer show as blanks in the icon picker and the Slides sidebar.
+- Slides: speaker notes and names no longer vanish while typing or land on another slide, a map can hold several presentations, and Update captures the map again for a slide.
+- Opening the inspector, Notes or Slides keeps the window's size; Notes could shrink it to a strip. Slides is now a pane beside the map instead of lying over it and the drawing tools.
+- Debug builds and tests use their own app identity, so running the tests no longer changes the installed app's settings.
+- The outline has a plain background instead of stripes running past its last row.
+- The Library sidebar shows its names in full, VoiceOver reads the Library's buttons by name, and the study dashboard's cards line up.
+- The style panel for shapes keeps off everything drawn, not only the selected shape, and no longer changes sides without need.
+- The small bar beside a selected node goes below it when it would cover other nodes above.
+- The box for naming a connection stays on its arrow while the map moves or zooms, widens as you type, and has an outline. Connection names are always light or dark enough to read.
+- The toolbar's zoom button shows the zoom again.
+- The drawing tools and the find bar fit narrow windows; tools without room are in a menu at the end of the strip.
+- Settings shows only rows that do something, and gained the daily study limits and reminder.
+- Keyboard Shortcuts writes keys as on the keyboard (⌘N, ⌥⌘⏎, ⌃⌥Space).
+- The minimap shows the map the right way up; it was mirrored top to bottom, so its view rectangle and clicks did not match.
+- In a narrow window the filter bar scrolls sideways instead of squeezing the outline, and the minimap and style panel stay above open bars.
+- Side by side no longer freezes the app while the inspector is open; the inspector's tabs have their full width, and Replace sits below Find instead of on top of it.
+- The find and filter bars, the Zen timer and the read-only notice stay with the view that is showing, also with the inspector or outline beside the map, and no longer cover each other.
+- Right-click menus open where they should, and only there, with the inspector or outline beside the map.
+- Importing the same Excalidraw library again adds only the shapes that are new.
+- An empty outline explains itself, and new nodes made while only the outline shows are typed in the outline.
+- A node left without words keeps showing its hint instead of turning into an empty box.
+- The drawing style panel moves to the right (above the minimap) when it would cover the selected shape, and an always-visible scroll bar no longer cuts off its colors.
+- **SVG pictures** in diagrams, including those inside Excalidraw files.
+- **File ▸ Open Recent.**
+- The welcome window introduces drawing and opens a new diagram.
+### Changed (ADR-0050)
+- **New nodes look the same at every depth**, are full-size while blank, can switch between box and line while typing, and no longer push other branches across the root. Format ▸ Theme ▸ Nodes changes the whole map.
+- **Dragging a branch says what will happen.** Over empty canvas a small label names the choices: let go to send it back, hold ⌥ to place it there, or D to detach it.
+- **Smoother canvas**: camera moves, relayouts and drags animate from where they are, and dragging moves only the layers involved.
+- **Faster large maps** (5,000 nodes, release build): a pan frame with everything visible takes 5 ms instead of 9, typing 6 ms instead of 7, and typing in a map full of tasks 7 ms instead of 10.
+### Fixed
+- Connections, boundaries and summaries were missing from PDF, PNG, SVG, print and Quick Look, and misplaced in slide PDFs.
+- Connection labels and boundary titles never appeared on the canvas. They now do, clear of the line and of the member nodes.
+- The marquee, drag ghosts, drop indicator, find rings and image-resize outline were mirrored vertically.
+- **The app crashed at midnight** (and on a clock change) while a document was open.
+- A file dropped on a node went to whichever node was selected instead.
+- A label that only just fit its shape sat too high.
+- VoiceOver and other assistive tools could not point at a shape inside a frame.
+- Windows restored at launch stayed blank until something was edited.
+- Holding Space while switching apps left the canvas stuck in panning.
+- A new root among drawings could land under them or off screen; it now takes clear space in view.
+- The toolbar and floating bars were hard to read on a map pinned to the other appearance; the window now follows the map.
 ### Fixed (build)
 - **Green lint on main after #70 and #71 merged.** The document window's menu validation is now a set of per-area validators (in `DocumentWindowController+ToolbarValidation.swift`) and the menu bar is built one top-level menu at a time (in `AppDelegate+Menus.swift`), so no function trips swiftlint's cyclomatic-complexity or function-body-length limits. Titles, key equivalents, order, selectors and validation results are unchanged.
 ### Fixed (M4, outline depth review)

@@ -25,6 +25,7 @@ final class InspectorPaneController {
     private var hosting: NSHostingController<InspectorView>?
     private(set) var inspectorItem: NSSplitViewItem?
     private(set) var notesItem: NSSplitViewItem?
+    private(set) var slidesItem: NSSplitViewItem?
     private(set) var splitController: NSSplitViewController?
     private(set) var mainController: NSViewController?
 
@@ -32,7 +33,7 @@ final class InspectorPaneController {
     /// owns the pane, never the other way around.
     weak var host: DocumentWindowController?
 
-    /// The split exists whenever any trailing pane is installed.
+    /// The split exists whenever any pane is installed.
     var hasSplit: Bool { splitController != nil }
     var isInstalled: Bool { inspectorItem != nil }
     var isVisible: Bool { inspectorItem?.isCollapsed == false }
@@ -92,29 +93,49 @@ final class InspectorPaneController {
 
     // MARK: split lifecycle
 
+    /// AppKit fits a window to whatever content it is given; the panes
+    /// come and go inside the size the user chose.
+    private func keepingSize(of window: NSWindow, _ change: () -> Void) {
+        let frame = window.frame
+        change()
+        window.layoutIfNeeded()
+        if window.frame != frame { window.setFrame(frame, display: true) }
+    }
+
     private func ensureSplit(in window: NSWindow) {
         guard splitController == nil else { return }
+        // One container for good, whatever is in it: replacing the view of
+        // a live split item sends side by side into an endless layout.
         let main = NSViewController()
-        main.view = window.contentView ?? NSView()
+        main.view = NSView(frame: window.contentView?.frame ?? .zero)
+        let shown = window.contentView
         let mainItem = NSSplitViewItem(viewController: main)
         mainItem.canCollapse = false
-        mainItem.holdingPriority = .init(999)
+        // The map gives way; the panes keep their widths.
+        mainItem.holdingPriority = .init(200)
         mainController = main
 
         let split = NSSplitViewController()
         split.addSplitViewItem(mainItem)
         splitController = split
         window.contentViewController = split
+        if let shown { setMainView(shown) }
     }
 
     private func install(in window: NSWindow, collapsed: Bool) {
         guard inspectorItem == nil else { return }
+        keepingSize(of: window) { addInspector(to: window, collapsed: collapsed) }
+    }
+
+    private func addInspector(to window: NSWindow, collapsed: Bool) {
         ensureSplit(in: window)
 
         let content = InspectorView(model: model)
         let hosting = NSHostingController(rootView: content)
         self.hosting = hosting
-        hosting.preferredContentSize = NSSize(width: 300, height: 600)
+        // The pane follows the window's height and never sets it.
+        hosting.sizingOptions = []
+        hosting.view.setFrameSize(NSSize(width: 300, height: 100))
         let inspector = NSSplitViewItem(inspectorWithViewController: hosting)
         inspector.minimumThickness = 260
         inspector.maximumThickness = 420
@@ -125,13 +146,19 @@ final class InspectorPaneController {
         inspectorItem = inspector
         // The inspector belongs immediately next to the main view; the
         // Notes sidebar, when present, sits beyond it.
-        splitController?.insertSplitViewItem(inspector, at: 1)
+        splitController?.insertSplitViewItem(inspector, at: slidesItem == nil ? 1 : 2)
     }
 
     private func teardownIfEmpty() {
-        guard splitController != nil, inspectorItem == nil, notesItem == nil else { return }
-        guard let window = host?.window else { return }
-        let mainView = mainController?.view
+        guard splitController != nil, inspectorItem == nil, notesItem == nil, slidesItem == nil,
+            let window = host?.window
+        else { return }
+        keepingSize(of: window) { teardown(window) }
+    }
+
+    private func teardown(_ window: NSWindow) {
+        let mainView = mainController?.view.subviews.first
+        mainView?.removeFromSuperview()
         window.contentViewController = nil
         if let mainView {
             window.contentView = mainView
@@ -144,7 +171,42 @@ final class InspectorPaneController {
     /// installed the main item's view changes in place; without it the
     /// host assigns `window.contentView` directly.
     func setMainView(_ view: NSView) {
-        mainController?.view = view
+        guard let container = mainController?.view else { return }
+        for old in container.subviews where old !== view { old.removeFromSuperview() }
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.width, .height]
+        view.frame = container.bounds
+        if view.superview !== container { container.addSubview(view) }
+    }
+
+    /// The look on the canvas in the words of a style patch.
+    static func patch(showing style: ResolvedNodeStyle) -> NodeStylePatch {
+        /// A tint is not a color anyone picked.
+        func hex(_ color: CGColor?) -> String? {
+            guard let color, color.alpha > 0.99 else { return nil }
+            return NSColor(cgColor: color)?.hexString
+        }
+        var patch = NodeStylePatch()
+        patch.shape = style.shape
+        patch.fill = hex(style.fillColor)
+        patch.borderColor = hex(style.borderColor)
+        patch.borderWidth = style.borderWidth
+        patch.borderDash = style.borderDash
+        patch.cornerRadius = style.cornerRadius
+        patch.padding = style.paddingWidth
+        patch.fontSize = style.font.size
+        patch.fontWeight = style.font.weight
+        patch.fontItalic = style.font.italic
+        patch.textColor = hex(style.textColor)
+        patch.alignment =
+            switch style.textAlignment {
+            case .leading: "left"
+            case .center: "center"
+            case .trailing: "right"
+            }
+        patch.minWidth = style.minWidth
+        patch.maxWidth = style.maxWidth
+        return patch
     }
 
     // MARK: refresh (after every model or selection change)
@@ -157,7 +219,9 @@ final class InspectorPaneController {
             guard let node = store.model.nodes[id] else { continue }
             let level = Self.level(of: id, in: store.model)
             nodes.append(
-                InspectorModel.SelectedNode(id: id, level: level, storedPatch: node.style))
+                InspectorModel.SelectedNode(
+                    id: id, level: level, storedPatch: node.style,
+                    shown: host.canvas.scene?.nodes[id].map { Self.patch(showing: $0.style) } ?? NodeStylePatch()))
         }
         model.selectedNodes = nodes
 
@@ -185,6 +249,7 @@ final class InspectorPaneController {
         model.themeID = store.model.theme?.id ?? BuiltInThemes.defaultID
         model.appearance = store.model.appearance ?? .auto
         model.rainbowOverride = store.model.theme?.overrides?.rainbowBranches
+        model.nodeLook = store.model.theme?.overrides?.nodeLook
         model.canvasColorOverride = store.model.theme?.overrides?.canvasColor
         model.defaultThemeID = DocumentPreferences.defaultThemeID
         model.showsTagPills = host.showsTagPills
@@ -241,6 +306,9 @@ final class InspectorPaneController {
             host.previewThemeID = id
             self.model.previewedThemeID = id
             host.updateScene(preserveCamera: true)
+        }
+        model.onNodeLook = { [weak self] look in
+            self?.host?.setNodeLook(look)
         }
         model.onRainbowToggle = { [weak self] on in
             guard let self, let store = self.host?.store else { return }
@@ -384,7 +452,6 @@ extension InspectorPaneController {
     /// creating the split around the current content view if needed.
     func installNotesPane(_ viewController: NSViewController, collapsed: Bool) {
         guard let host, let window = host.window else { return }
-        ensureSplit(in: window)
         if notesItem == nil {
             let item = NSSplitViewItem(sidebarWithViewController: viewController)
             item.minimumThickness = 260
@@ -392,7 +459,10 @@ extension InspectorPaneController {
             item.canCollapse = true
             item.isCollapsed = collapsed
             notesItem = item
-            splitController?.addSplitViewItem(item)
+            keepingSize(of: window) {
+                ensureSplit(in: window)
+                splitController?.addSplitViewItem(item)
+            }
         } else {
             notesItem?.isCollapsed = collapsed
         }
@@ -405,5 +475,35 @@ extension InspectorPaneController {
         split.removeSplitViewItem(item)
         notesItem = nil
         teardownIfEmpty()
+    }
+
+    /// Shows or hides the Slides sidebar (F-PRE-2) before the map, which
+    /// makes room for it.
+    func showSlidesPane(_ viewController: NSViewController?) {
+        guard let window = host?.window, let canvas = host?.canvas else { return }
+        func left() -> CGFloat? { canvas.window.map { _ in canvas.convert(NSPoint.zero, to: nil).x } }
+        let before = left()
+        defer {
+            // The map holds still on screen while the pane covers or
+            // uncovers its left edge.
+            window.layoutIfNeeded()
+            if let before, let after = left() { canvas.camera.origin.x += (after - before) / canvas.camera.scale }
+        }
+        if let viewController {
+            guard slidesItem == nil else { return }
+            let item = NSSplitViewItem(viewController: viewController)
+            item.minimumThickness = SlidesSidebarController.width
+            item.maximumThickness = SlidesSidebarController.width
+            item.canCollapse = true
+            slidesItem = item
+            keepingSize(of: window) {
+                ensureSplit(in: window)
+                splitController?.insertSplitViewItem(item, at: 0)
+            }
+        } else if let item = slidesItem {
+            splitController?.removeSplitViewItem(item)
+            slidesItem = nil
+            teardownIfEmpty()
+        }
     }
 }

@@ -74,6 +74,26 @@ public struct CanvasScene {
     /// pill sync's O(1) fast path: a map with no folded node pays one
     /// `isEmpty` check per scene apply, never a scan (§11.8).
     public var foldedIDs: Set<String> = []
+    /// The hand-drawn elements (ADR-0049), back to front, with arrows
+    /// already routed to what they are attached to.
+    public var drawings: [PlacedDrawing] = []
+    /// The same elements as stored, before routing.
+    public var drawingElements: [DrawElement] = []
+    /// The decoded pictures the drawings use, by asset.
+    public var pictures: [String: CGImage] {
+        Dictionary(
+            drawings.compactMap { drawing in
+                drawing.element.asset.flatMap { asset in drawing.picture.map { (asset, $0) } }
+            }, uniquingKeysWith: { first, _ in first })
+    }
+    /// The appearance the scene was built for: drawing colors are
+    /// palette names, resolved when they are inked.
+    public var variant: ThemeVariant = .light
+
+    /// Filled and outlined shapes sit behind the mind map …
+    public var drawingsBehind: [PlacedDrawing] { drawings.filter { $0.element.liesBehindMap } }
+    /// … strokes and text on top of it.
+    public var drawingsInFront: [PlacedDrawing] { drawings.filter { !$0.element.liesBehindMap } }
 
     public init(
         nodes: [String: SceneNode],
@@ -98,6 +118,9 @@ public struct CanvasScene {
         for node in nodes.values {
             result = result.union(node.frame)
         }
+        for drawing in drawings {
+            result = result.union(drawing.paintBounds)
+        }
         return result
     }
 }
@@ -119,12 +142,15 @@ final class BuildCaches {
 
     let theme: Theme
     let variant: ThemeVariant
+    /// What a measured size depends on theme-wise (`SizeKey.themeID`).
+    let sizeToken: String
     private var styles: [StyleKey: ResolvedNodeStyle] = [:]
     private var branchColors: [Int: CGColor] = [:]
 
-    init(theme: Theme, variant: ThemeVariant) {
+    init(theme: Theme, variant: ThemeVariant, overrides: ThemePatch? = nil) {
         self.theme = theme
         self.variant = variant
+        self.sizeToken = theme.id + (overrides?.nodeLook?.rawValue ?? "") + (overrides?.baseFont ?? "")
     }
 
     /// The resolved level style (F-STY-3), memoized per
@@ -180,6 +206,8 @@ public final class SceneBuildCache {
     struct SizeKey: Hashable {
         let id: String
         let title: NodeTitle
+        /// `BuildCaches.sizeToken`: the theme plus the document overrides
+        /// that change measurements (base font, Boxes/Lines).
         let themeID: String
         let level: Int
         let variant: ThemeVariant
@@ -222,7 +250,8 @@ public final class SceneBuildCache {
     /// whose decorations changed is always re-measured (every
     /// decorations-affecting command marks it dirty in `dirtyIDs`), so
     /// entries never go stale for a visible node.
-    var decorations: [String: NodeDecorations?] = [:]
+    /// Undecorated nodes have no entry.
+    var decorations: [String: NodeDecorations] = [:]
     /// The host's resolved-media lookup (F-CNT-2/3/5): image
     /// thumbnails, SF Symbol glyphs and rendered math. Async caches
     /// live behind it; lookups are dictionary hits.
@@ -374,35 +403,39 @@ public enum SceneGeometry {
         // built-in lookup; the document overrides still apply on top.
         let theme = (request.theme ?? BuiltInThemes.theme(id: model.theme?.id ?? BuiltInThemes.defaultID))
             .applyingDocumentOverrides(model.theme?.overrides)
+        // Presized: growing a table re-hashes every entry several times,
+        // which used to be a good part of a keystroke on a large map.
         var nodes: [String: SceneNode] = [:]
+        nodes.reserveCapacity(model.nodes.count)
         var branches: [SceneBranch] = []
         var foldedIDs: Set<String> = []
         var cursorY: CGFloat = 0
-        let caches = BuildCaches(theme: theme, variant: variant)
+        let caches = BuildCaches(
+            theme: theme, variant: variant, overrides: model.theme?.overrides)
         // F-TSK-2/F-TAG-1: one cached pass each for task ratios and tag
         // definitions, so every node's decorations build in O(1). The
         // emptiness flags keep task-free maps off the per-node ratio
         // lookup entirely (the §11.8 keystroke path).
         let progress = TaskProgress.index(model)
         let tagByID = Dictionary(uniqueKeysWithValues: (model.tags ?? []).map { ($0.id, $0) })
-        let hasTagDefinitions = !tagByID.isEmpty
         // The overlays (F-REL) need each node's root and that root's
         // layout axis: summary braces go right (below for org charts).
         var rootAxes: [String: LayoutAxis] = [:]
         var rootOf: [String: String] = [:]
+        let hasSummaries = model.summaries?.isEmpty == false
 
         for rootID in model.roots {
             guard model.nodes[rootID] != nil else { continue }
             let structure = rootStructure(model, rootID: rootID)
             // Depth and level-1 ancestry are recorded by one walk honoring
             // folding — the same recording the measuring walk used to do.
-            let ancestry = ancestryMap(model: model, rootID: rootID)
+            let (ancestry, offsets) = ancestryMap(model: model, rootID: rootID)
             let source = layoutSource(
                 SourceInputs(
                     model: model, ancestry: ancestry, variant: variant,
                     measurer: measurer, caches: caches,
                     progress: progress, tagByID: tagByID,
-                    hasTagDefinitions: hasTagDefinitions,
+                    hasTagDefinitions: !tagByID.isEmpty,
                     showsTagPills: request.showsTagPills,
                     now: request.now,
                     pruned: prunedIDs,
@@ -427,7 +460,6 @@ public enum SceneGeometry {
             // Flexible positioning (F-LAY-11): a node's manual offset moves
             // it and its descendants after auto layout (also how a
             // floating root lands where it was created, F-CAN-5).
-            let offsets = accumulatedOffsets(model: model, rootID: rootID)
             let treeMinY = frames.values.map(\.minY).min() ?? (frames[rootID]?.minY ?? 0)
             let offsetY = cursorY - treeMinY
             let rootLevel1Index = levelOneIndices(
@@ -444,12 +476,13 @@ public enum SceneGeometry {
             // the range frames from here and nudges the summary node
             // beyond the brace; the node pass below folds the nudge in.
             var placed: [String: CGRect] = [:]
+            placed.reserveCapacity(frames.count)
             // Manual offsets are rare: skip the per-node lookup when none.
             let hasOffsets = !offsets.isEmpty
             for (id, frame) in frames {
                 let offset = hasOffsets ? offsets[id] ?? .zero : .zero
                 placed[id] = frame.offsetBy(dx: offset.x, dy: offsetY + offset.y)
-                rootOf[id] = rootID
+                if hasSummaries { rootOf[id] = rootID }
             }
             let adjustments = summaryAdjustments(
                 model: model, placed: placed, axis: axis)
@@ -488,7 +521,7 @@ public enum SceneGeometry {
                 if folded != nil {
                     rootFoldedIDs.insert(id)
                 }
-                let nodeDecorations = hasDecorations ? cache.decorations[id] ?? nil : nil
+                let nodeDecorations = hasDecorations ? cache.decorations[id] : nil
                 nodes[id] = SceneNode(
                     id: id,
                     frame: translated,
@@ -515,6 +548,11 @@ public enum SceneGeometry {
             cursorY = bottom + rootStackGap
         }
 
+        // A tree that is no longer one (moved under a node, deleted) is
+        // edited out of its state's sight: if it comes back as a root, it
+        // must not find the old placements.
+        cache.keepRoots(model.roots)
+
         // The relation overlays (F-REL-1/2/3): pure functions of the
         // placed frames — recomputed on every build, so boundaries
         // follow layout and braces track their ranges through folds,
@@ -523,7 +561,7 @@ public enum SceneGeometry {
             model: model, theme: theme, variant: variant, nodes: nodes,
             rootAxes: rootAxes, rootOf: rootOf, measurer: measurer)
 
-        return CanvasScene(
+        var scene = CanvasScene(
             nodes: nodes,
             branches: branches,
             canvasColor: theme.canvasColor(for: variant),
@@ -531,6 +569,12 @@ public enum SceneGeometry {
             boundaries: overlays.boundaries,
             summaries: overlays.summaries,
             foldedIDs: foldedIDs)
+        scene.variant = variant
+        if let drawings = model.drawings, !drawings.isEmpty {
+            scene.drawingElements = drawings
+            scene.drawings = cache.place(drawings, among: nodes)
+        }
+        return scene
     }
 
     /// Depth from the root and the level-1 ancestor that colors this
@@ -567,13 +611,14 @@ public enum SceneGeometry {
         caches: BuildCaches
     ) -> [SceneBranch] {
         var result: [SceneBranch] = []
+        result.reserveCapacity(nodes.count)
         let structure = rootStructure(model, rootID: rootID)
         // Hoisted per root: the theme's line style, re-read per branch
         // otherwise (§11.8).
         let themeLineStyle = caches.theme.branch.lineStyle
 
-        func walk(_ id: String, parentInfo: (level: Int, index: Int)) {
-            guard let node = model.nodes[id] else { return }
+        func walk(_ node: Node, parentInfo: (level: Int, index: Int)) {
+            let id = node.id
             // A leaf has no outgoing connector: its style resolution is
             // skipped entirely (§11.8 — half the nodes of a big map).
             let children = node.folded ? [] : node.children
@@ -607,7 +652,8 @@ public enum SceneGeometry {
                 // ADR-0028: the child node's branch overrides color the
                 // connector from its parent to it (each node owns exactly
                 // one incoming branch; roots have none).
-                let childPatch = model.nodes[childID]?.style
+                guard let child = model.nodes[childID] else { continue }
+                let childPatch = child.style
                 let lineStyle =
                     childPatch?.branchLineStyle.flatMap {
                         BranchLineStyle(rawValue: $0.lowercased())
@@ -632,10 +678,10 @@ public enum SceneGeometry {
                         endWidth: widths.end,
                         color: color,
                         lineStyle: lineStyle))
-                walk(childID, parentInfo: (level: parentInfo.level + 1, index: childScene.level1Index))
+                walk(child, parentInfo: (level: parentInfo.level + 1, index: childScene.level1Index))
             }
         }
-        walk(rootID, parentInfo: (level: 0, index: 0))
+        if let root = model.nodes[rootID] { walk(root, parentInfo: (level: 0, index: 0)) }
         return result
     }
 
@@ -709,5 +755,22 @@ public enum SceneGeometry {
             axis: .vertical,
             from: CGPoint(x: railX, y: parentFrame.maxY),
             to: CGPoint(x: childFrame.minX, y: childFrame.midY))
+    }
+}
+
+extension SceneBuildCache {
+    /// Resolves the hand-drawn layer against the nodes and the decoded pictures.
+    fileprivate func place(_ drawings: [DrawElement], among nodes: [String: SceneNode]) -> [PlacedDrawing] {
+        DrawingPlacement.place(
+            drawings, pictures: { media?.picture?($0) }, nodeFrames: { nodes[$0]?.frame })
+    }
+}
+
+extension SceneBuildCache {
+    /// Forgets the layout of every tree but `ids`.
+    func keepRoots(_ ids: [String]) {
+        guard roots.count > ids.count else { return }
+        let current = Set(ids)
+        roots = roots.filter { current.contains($0.key) }
     }
 }

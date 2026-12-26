@@ -70,7 +70,7 @@
 
 ### 2.3 Non-goals
 
-- Becoming a general whiteboard (Freeform/Miro) or a full PKM (Obsidian). Free-form notes exist, but the tree is the hero.
+- Becoming a collaborative whiteboard (Miro) or a full PKM (Obsidian). *Amended 2026-12 (ADR-0049):* hand-drawn architecture diagrams are in scope (§5.21) and share the canvas with the mind map; multiplayer, comments, embeds and templates markets are not.
 - Gantt and project management. Tasks stay lightweight.
 
 ---
@@ -178,7 +178,7 @@ The toolbar MUST be customizable (`NSToolbar` allowsUserCustomization).
 | F-EDT-2 | P0 | ⏎ on a selected (not editing) node, ⌘⏎, F2, or double-click enters edit mode with all text selected. Typing any printable character on a selected node replaces its text, like a spreadsheet. Setting "Typing replaces text": on. |
 | F-EDT-3 | P0 | **Node Well**: hovering a node shows a small "+" at its outer edge. Click adds a child; drag places a new child where dropped (or a new root if dropped on empty space). ⌥-hover on a parent shows the fold chevron instead. |
 | F-EDT-4 | P0 | ⌫/⌦ deletes the selected nodes and their subtrees; ⌥⌫ deletes the node only and promotes its children. Animated. Undoable. |
-| F-EDT-5 | P0 | **Drag to reparent.** Drag a node and its subtree: (a) a translucent ghost follows the cursor; (b) hovering a node highlights it as the drop parent, and a shadow placeholder shows where it will land among siblings; (c) hovering between siblings shows an insertion line. Modifiers during drag: **⌥** free-positions (keeps the parent, sets a manual offset); **D** detaches into a new root; **Space** drops as a *connection* to the target instead of reparenting; **⌘** keeps the node's own style (default: adopt the new branch's color). |
+| F-EDT-5 | P0 | **Drag to reparent.** Drag a node and its subtree: (a) a translucent ghost follows the cursor; (b) hovering a node highlights it as the drop parent, and a shadow placeholder shows where it will land among siblings; (c) hovering between siblings shows an insertion line. Modifiers during drag: **⌥** free-positions (keeps the parent, sets a manual offset); **D** detaches into a new root; **Space** drops as a *connection* to the target instead of reparenting; **⌘** keeps the node's own style (default: adopt the new branch's color). Where no slot is highlighted, a label beside the pointer says what letting go will do and names ⌥ and D. |
 | F-EDT-6 | P0 | ⌘↑/⌘↓ reorder among siblings; ⌘← promotes one level (outdent); ⌘→ demotes (becomes the last child of the previous sibling). Mirrored on the left side. |
 | F-EDT-7 | P0 | Rich text titles: bold, italic, underline, strikethrough, inline code, text color, highlight, link, font family and size per run. Standard ⌘B/⌘I/⌘U and the Format menu. Multi-line titles. Text attributes are restricted to an allow-list so Markdown/OPML round-trip (see §8.3). |
 | F-EDT-8 | P0 | Auto-width: a node grows with text up to **max width** (theme default 280 pt, configurable per node), then wraps. Users can drag the node's right edge to set a fixed width; double-click the handle to reset. |
@@ -303,7 +303,7 @@ Visual definitions are in §7.
 |---|---|---|
 | F-FOC-1 | P0 | **Focus Mode** (⇧⌘F): dims everything except the selected node's subtree and its ancestor path to 15% opacity, and smoothly zooms to fit it. Navigation inside focus moves the focus. Esc exits. |
 | F-FOC-2 | P1 | **Zen Mode** (⌃⌘F): full screen, hides all chrome (toolbar, sidebars, minimap) and dims everything except the current branch. Optional **brainstorm timer** (5/10/15/25 min, subtle ring in the corner, soft chime at the end). |
-| F-FOC-3 | P0 | **Find** (⌘F): the standard find bar (NSTextFinder-style) searches titles, notes and (toggle) tags. Matches highlight on the canvas; ⌘G/⇧⌘G move through them with camera follow; folded ancestors auto-expand temporarily. ⌥⌘F finds and replaces (titles and notes). ⌘E uses the selection for find. |
+| F-FOC-3 | P0 | **Find** (⌘F): the standard find bar (NSTextFinder-style) searches titles, notes, the words in drawings and (toggle) tags. Matches highlight on the canvas; ⌘G/⇧⌘G move through them with camera follow; folded ancestors auto-expand temporarily. ⌥⌘F finds and replaces (titles and notes). ⌘E uses the selection for find. |
 | F-FOC-4 | P1 | **Quick Open / Command Palette** (⌘P / ⇧⌘P): fuzzy-jump to any node in the document, any map in the library, or any menu command. |
 
 ### 5.11 Quick Entry (`F-QEN`)
@@ -392,6 +392,7 @@ One engine, two authoring models. It shares the **Reveal Engine** with Study (§
 | SVG | – | ✓ | P1 | Hand-written emitter; text as `<text>` (option: outlines) |
 | FreeMind / Freeplane `.mm` | ✓ | ✓ | P1 | Rich text via `richcontent` |
 | XMind `.xmind` | ✓ | P2 | P1 | Zip (ZIPFoundation); `content.json` (2020+) and `content.xml` (Xmind 8); sheets → roots; relationships → connections; boundaries/summaries mapped |
+| Excalidraw `.excalidraw` | ✓ | P1 | P1 | JSON elements ↔ drawings (§5.21); labels, attachments, groups, colors and roughness survive; PNG, JPEG, GIF and WebP pictures survive both ways, vector ones import as labelled boxes, rotation of boxes is dropped; export adds the mind map as boxes and lines |
 | MindNode `.mindnode` | ✓ | – | P1 | Package; `contents.xml` is a binary plist v9; best effort (titles, notes, structure, tasks, tags, connections, images); documented fallback: "export OPML from MindNode" |
 | iThoughts `.itmz` | ✓ | – | P2 | Zip + XML |
 | TextBundle / TextPack | ✓ | ✓ | P1 | Markdown + assets |
@@ -441,6 +442,31 @@ Use SwiftUI `Settings` scene with tabs:
 | Advanced | Rebuild index; reset tips; export diagnostics; file-format pretty-print toggle |
 
 ---
+
+### 5.21 Hand-drawn diagrams (`F-DRW`)
+
+Decisions: ADR-0049. A document holds a mind map, a diagram, or both on one canvas.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| F-DRW-1 | File ▸ New Diagram (⇧⌘N) opens a blank page; every document offers the tool palette (View ▸ Show Drawing Tools) | P0 |
+| F-DRW-2 | Shapes: rectangle, ellipse, diamond, hexagon, parallelogram, database, queue, cloud, document, person, sticky note, frame; plus line, arrow, pen, text | P0 |
+| F-DRW-3 | Hand-drawn rendering (clean / sketchy / wild; hachure, cross-hatch, solid) that is seeded, so an element never re-rolls | P0 |
+| F-DRW-4 | Arrows attach to shapes **and mind-map nodes** and re-route when either moves; straight, curved, elbow. A line carries a label (double-click or ⏎) that stays halfway along it, in a gap of its own | P0 |
+| F-DRW-5 | Select, marquee, move, resize, snap with guides, align, distribute, group, lock, z-order, duplicate, nudge | P0 |
+| F-DRW-6 | Named colors resolve per appearance, so a diagram reads in light and dark | P0 |
+| F-DRW-7 | Drawings appear in PDF, PNG, SVG, print, Quick Look and the minimap; Excalidraw files open, paste and export (§5.17) | P1 |
+| F-DRW-8 | Frames: a titled boundary (a network, a team, a phase) that moves, copies and aligns with the drawings fully inside it; deleting it keeps them. Mind-map nodes are laid out by the map and stay put | P0 |
+| F-DRW-9 | Pictures: insert, drop or paste an image into a diagram; it keeps its proportions, takes arrows and a caption, and is stored in the document. A drop on a node, or a paste with a node selected, still gives the node its image | P0 |
+| F-DRW-10 | Find and Replace (F-FOC-3) reach the words in drawings: shapes, line labels, frame titles, captions | P0 |
+| F-DRW-11 | Change Shape turns a shape into another one and keeps its words, look and arrows (style panel, Draw menu, right-click) | P0 |
+| F-DRW-12 | Copy / Paste Style (⌥⌘C / ⌥⌘V) works on drawings as on nodes; line ends pass only between lines, fills only between shapes | P0 |
+| F-DRW-13 | Starter diagrams (web app, microservices, event pipeline, flowchart, sequence), offered on a blank page and in Draw ▸ Insert Diagram; plain drawings once inserted | P1 |
+| F-DRW-14 | Rotate shapes, text and pictures with a round handle (⇧ = 15° steps, holds at right angles), Draw ▸ Rotate or the style panel; a selection turns together; frames stay upright | P0 |
+| F-DRW-15 | My Shapes: save a selection for reuse in any document (`Application Support/Arbor/Shapes`), import `.excalidrawlib` files | P1 |
+| F-DRW-16 | Mermaid flowcharts, sequence, class, state and entity-relationship diagrams paste as editable drawings (also Draw ▸ Insert Diagram ▸ Mermaid from Clipboard); other text still pastes as text (ADR-0052) | P1 |
+
+Single-letter tool keys work while no node is selected; every tool and arrangement is also in the **Draw** menu.
 
 ## 6. Interaction specification
 
@@ -588,7 +614,7 @@ The tables below use these symbols for keys:
 - **Click and drag on a node:** moves it (reparent semantics, §F-EDT-5). If the drag starts with less than 4 pt of movement, treat it as a click.
 - **⇧-drag from a node:** draws a connection.
 - **Drag on empty canvas:** rubber-band selection. Use Space-drag or two-finger scroll to pan.
-- **Right-click:** context menus for node, branch, connection, boundary and canvas, each holding every relevant command.
+- **Right-click:** context menus for node, branch, connection, boundary, drawing and canvas, each holding every relevant command.
 - **Drop from Finder or other apps:**
   - Images become image nodes.
   - Files become attachment nodes.

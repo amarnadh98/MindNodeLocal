@@ -76,18 +76,12 @@ public struct SpatialGrid {
         let lastColumn = Int(floor(rect.maxX / Self.cellSize))
         let firstRow = Int(floor(rect.minY / Self.cellSize))
         let lastRow = Int(floor(rect.maxY / Self.cellSize))
-        var candidates = Set<String>()
+        var result = Set<String>()
         for column in firstColumn...max(firstColumn, lastColumn) {
             for row in firstRow...max(firstRow, lastRow) {
-                if let ids = cells[Self.key(x: column, y: row)] {
-                    candidates.formUnion(ids)
+                for id in cells[Self.key(x: column, y: row)] ?? [] {
+                    if let frame = frames[id], frame.intersects(rect) { result.insert(id) }
                 }
-            }
-        }
-        var result = Set<String>()
-        for id in candidates {
-            if let frame = frames[id], frame.intersects(rect) {
-                result.insert(id)
             }
         }
         return result

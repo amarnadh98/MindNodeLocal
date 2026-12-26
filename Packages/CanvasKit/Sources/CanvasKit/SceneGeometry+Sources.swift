@@ -39,43 +39,35 @@ extension SceneGeometry {
     /// Depth from the root and the level-1 ancestor that colors this
     /// node's branch, for every node the scene can show (folded subtrees
     /// pruned) — one walk, no ancestor chains per node.
-    static func ancestryMap(model: MapModel, rootID: String) -> [String: AncestryInfo] {
+    ///
+    /// The same walk sums the manual offsets (SPEC §9: "offset is added
+    /// after auto layout; descendants move with it"); nodes that stay
+    /// where layout put them have no entry in `offsets`.
+    static func ancestryMap(
+        model: MapModel, rootID: String
+    ) -> (ancestry: [String: AncestryInfo], offsets: [String: CGPoint]) {
         var result: [String: AncestryInfo] = [:]
-        func walk(_ id: String, depth: Int, level1: String) {
+        result.reserveCapacity(model.nodes.count)
+        var offsets: [String: CGPoint] = [:]
+        func walk(_ id: String, depth: Int, level1: String, inherited: CGPoint) {
             guard let node = model.nodes[id] else { return }
-            result[id] = AncestryInfo(
-                depth: depth,
-                // The level-1 ancestor of a root (depth 0) and of a
-                // first-level node is the node itself.
-                level1AncestorID: depth <= 1 ? id : level1)
+            // The level-1 ancestor of a root (depth 0) and of a
+            // first-level node is the node itself.
+            let ownLevel1 = depth <= 1 ? id : level1
+            result[id] = AncestryInfo(depth: depth, level1AncestorID: ownLevel1)
+            var shift = inherited
+            if let offset = node.offset {
+                shift.x += offset.x
+                shift.y += offset.y
+            }
+            if shift != .zero { offsets[id] = shift }
             guard !node.folded else { return }
-            let childLevel1 = depth == 0 ? id : (depth == 1 ? id : level1)
             for childID in node.children {
-                walk(childID, depth: depth + 1, level1: childLevel1)
+                walk(childID, depth: depth + 1, level1: ownLevel1, inherited: shift)
             }
         }
-        walk(rootID, depth: 0, level1: rootID)
-        return result
-    }
-
-    /// A node's manual offset, plus the accumulated offsets of its
-    /// ancestors — the translation applied after auto layout (SPEC §9:
-    /// "offset is added after auto layout; descendants move with it").
-    static func accumulatedOffsets(model: MapModel, rootID: String) -> [String: CGPoint] {
-        var result: [String: CGPoint] = [:]
-
-        func walk(_ id: String, inherited: CGPoint) {
-            var own = inherited
-            if let offset = model.nodes[id]?.offset {
-                own = CGPoint(x: own.x + offset.x, y: own.y + offset.y)
-            }
-            result[id] = own
-            for childID in model.nodes[id]?.children ?? [] {
-                walk(childID, inherited: own)
-            }
-        }
-        walk(rootID, inherited: .zero)
-        return result
+        walk(rootID, depth: 0, level1: rootID, inherited: .zero)
+        return (result, offsets)
     }
 
     static func side(of node: Node) -> LayoutSide? {

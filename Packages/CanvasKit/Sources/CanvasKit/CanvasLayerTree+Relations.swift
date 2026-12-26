@@ -67,12 +67,12 @@ enum RelationRasterizer {
                 bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
-        // The renderer's convention: flipped, top-left origin (the
-        // RelationRenderer draws in overlay coordinates, translating by
-        // the bounds origin itself).
+        // Flipped, with the overlay's bounds origin at the top-left: the
+        // renderer draws in model space.
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -bounds.minX, y: -bounds.minY)
         RelationVisuals.visual(for: overlay, measurer: measurer, halo: halo)
             .draw(measurer: measurer, in: context)
         return context.makeImage()
@@ -159,7 +159,8 @@ extension CanvasLayerTree {
         let rasterScale = Self.clampedRasterScale(backingScale: backingScale, camera: camera)
         if let old = layer.overlay {
             let sameRaster =
-                RelationRasterKey.sameOverlay(old, overlay, scaleEqual: layer.rasterScale == rasterScale)
+                RelationRasterKey.sameOverlay(
+                    old, overlay, scaleEqual: isCameraPass || layer.rasterScale == rasterScale)
             if sameRaster {
                 return
             }

@@ -40,6 +40,9 @@ public enum SceneRenderer {
         context.translateBy(x: -camera.origin.x, y: -camera.origin.y)
 
         let visible = camera.visibleRect(viewportSize: viewport)
+        for drawing in scene.drawingsBehind where visible.intersects(drawing.paintBounds) {
+            SketchRenderer.draw(drawing, variant: scene.variant, in: context)
+        }
         for boundary in scene.boundaries where visible.intersects(boundary.bounds) {
             RelationRenderer.draw(
                 boundary: RelationVisuals.boundaryVisual(boundary), measurer: measurer, in: context)
@@ -116,6 +119,10 @@ public enum SceneRenderer {
                     selected: selectedConnections.contains(connection.id),
                     halo: selectionColor),
                 measurer: measurer, in: context)
+        }
+
+        for drawing in scene.drawingsInFront where visible.intersects(drawing.paintBounds) {
+            SketchRenderer.draw(drawing, variant: scene.variant, in: context)
         }
 
         for id in selection {

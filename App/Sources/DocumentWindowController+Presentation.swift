@@ -46,11 +46,10 @@ extension DocumentWindowController {
         guard slidesSidebarBox != nil || slidesStore != nil else { return }
         if slidesSidebarBox == nil {
             let sidebar = SlidesSidebarController()
-            sidebar.install(in: canvas)
             slidesSidebarBox = sidebar
             refreshSlidesSidebar()
         }
-        slidesSidebarBox?.toggle()
+        slidesSidebarBox?.toggle(in: inspector)
     }
 
     // MARK: authored changes — one command, one undo step each
@@ -72,22 +71,41 @@ extension DocumentWindowController {
         set { slidesSidebarBox?.select(deck: newValue) }
     }
 
-    func addSlideForSidebar() {
-        // F-PRE-2: Add Slide captures the current camera rect, fold
-        // state, focus set (the selection) and build steps (empty).
+    /// F-PRE-2: a slide captures the current camera rect, fold state,
+    /// focus set (the selection) and build steps (empty).
+    private func capturedSlide(id: String) -> Slide {
         let camera = canvas.camera
-        let model = slidesStore?.model
-        let folded = (model?.nodes ?? [:]).compactMap { id, node in node.folded ? id : nil }
-        let selection = canvas.selection.sorted()
-        let slide = Slide(
-            id: UUID().uuidString,
+        let folded = (slidesStore?.model.nodes ?? [:]).compactMap { id, node in node.folded ? id : nil }
+        return Slide(
+            id: id,
             title: nil,
             camera: SlideCamera(x: camera.origin.x, y: camera.origin.y, scale: camera.scale),
-            folded: folded,
-            focus: selection,
+            folded: folded.sorted(),
+            focus: canvas.selection.sorted(),
             dimOthers: true,
             build: [],
             notes: "")
+    }
+
+    /// Captures the map again for a slide, which keeps its words and, for
+    /// the same focus, its build.
+    func updateSlideFromSidebar(_ index: Int) {
+        performSlidesEdit("Update Slide") { list in
+            guard list.indices.contains(selectedSlidesDeck),
+                list[selectedSlidesDeck].slides.indices.contains(index)
+            else { return }
+            let old = list[selectedSlidesDeck].slides[index]
+            var slide = capturedSlide(id: old.id)
+            slide.title = old.title
+            slide.notes = old.notes
+            slide.dimOthers = old.dimOthers
+            if slide.focus == old.focus { slide.build = old.build }
+            list[selectedSlidesDeck].slides[index] = slide
+        }
+    }
+
+    func addSlideForSidebar() {
+        let slide = capturedSlide(id: UUID().uuidString)
         performSlidesEdit("Add Slide") { list in
             if list.isEmpty {
                 list.append(
@@ -96,6 +114,10 @@ extension DocumentWindowController {
             } else if list.indices.contains(selectedSlidesDeck) {
                 list[selectedSlidesDeck].slides.append(slide)
             }
+        }
+        let decks = slidesStore?.model.presentations ?? []
+        if decks.indices.contains(selectedSlidesDeck) {
+            selectSidebarSlide(decks[selectedSlidesDeck].slides.count - 1)
         }
     }
 
@@ -106,7 +128,7 @@ extension DocumentWindowController {
             else { return }
             list[selectedSlidesDeck].slides.remove(at: index)
         }
-        slidesSidebarBox?.selectSlide(nil)
+        selectSidebarSlide(nil)
     }
 
     func duplicateSlideFromSidebar(_ index: Int) {
@@ -120,23 +142,26 @@ extension DocumentWindowController {
         }
     }
 
-    func renameSlideFromSidebar(_ index: Int, _ name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        performSlidesEdit("Rename Slide") { list in
-            guard list.indices.contains(selectedSlidesDeck),
-                list[selectedSlidesDeck].slides.indices.contains(index)
-            else { return }
-            list[selectedSlidesDeck].slides[index].title = trimmed.isEmpty ? nil : trimmed
+    /// One slide's words, wherever it is now; nothing changed, no undo step.
+    private func editSlide(_ id: String, _ name: String, _ change: (inout Slide) -> Void) {
+        let decks = slidesStore?.model.presentations ?? []
+        for (deck, presentation) in decks.enumerated() {
+            guard let index = presentation.slides.firstIndex(where: { $0.id == id }) else { continue }
+            var slide = presentation.slides[index]
+            change(&slide)
+            guard slide != presentation.slides[index] else { return }
+            performSlidesEdit(name) { $0[deck].slides[index] = slide }
+            return
         }
     }
 
-    func setSlideNotesFromSidebar(_ index: Int, _ notes: String) {
-        performSlidesEdit("Set Slide Notes") { list in
-            guard list.indices.contains(selectedSlidesDeck),
-                list[selectedSlidesDeck].slides.indices.contains(index)
-            else { return }
-            list[selectedSlidesDeck].slides[index].notes = notes
-        }
+    func renameSlideFromSidebar(_ id: String, _ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        editSlide(id, "Rename Slide") { $0.title = trimmed.isEmpty ? nil : trimmed }
+    }
+
+    func setSlideNotesFromSidebar(_ id: String, _ notes: String) {
+        editSlide(id, "Set Slide Notes") { $0.notes = notes }
     }
 
     /// Drag-reorder in the sidebar's list.
@@ -149,7 +174,7 @@ extension DocumentWindowController {
             let target = min(max(to, 0), list[selectedSlidesDeck].slides.count)
             list[selectedSlidesDeck].slides.insert(slide, at: target)
         }
-        slidesSidebarBox?.selectSlide(nil)
+        selectSidebarSlide(nil)
     }
 
     /// F-PRE-3 "Reveal children one by one": the slide's primary focus
@@ -195,7 +220,7 @@ extension DocumentWindowController {
                 Presentation(
                     id: UUID().uuidString, name: "Presentation \(list.count + 1)", slides: []))
         }
-        slidesSidebarBox?.select(deck: ((slidesStore?.model.presentations ?? []).count - 1))
+        selectPresentationDeck((slidesStore?.model.presentations ?? []).count - 1)
     }
 
     func renamePresentationDeck(_ name: String) {
@@ -213,7 +238,7 @@ extension DocumentWindowController {
             list.remove(at: selectedSlidesDeck)
         }
         let remaining = (slidesStore?.model.presentations ?? []).count
-        selectedSlidesDeck = min(selectedSlidesDeck, max(remaining - 1, 0))
+        selectPresentationDeck(min(selectedSlidesDeck, max(remaining - 1, 0)))
     }
 
     func selectPresentationDeck(_ index: Int) {
@@ -261,6 +286,7 @@ extension DocumentWindowController {
             duplicateSlide: { [weak self] in self?.duplicateSlideFromSidebar($0) },
             renameSlide: { [weak self] in self?.renameSlideFromSidebar($0, $1) },
             setNotes: { [weak self] in self?.setSlideNotesFromSidebar($0, $1) },
+            updateSlide: { [weak self] in self?.updateSlideFromSidebar($0) },
             moveSlide: { [weak self] in self?.moveSlideFromSidebar($0, $1) },
             revealChildrenOneByOne: { [weak self] in self?.revealChildrenOneByOne($0) },
             clearBuild: { [weak self] in self?.clearSlideBuild($0) },

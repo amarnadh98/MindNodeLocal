@@ -98,8 +98,8 @@ struct OnboardingTests {
 
         let menuEntries = ShortcutsSheet.menuEntries(from: NSApp.mainMenu)
         #expect(!menuEntries.isEmpty)
-        #expect(menuEntries.contains { $0.action == "Save" && $0.shortcut == "⌘s" })
-        #expect(menuEntries.contains { $0.action == "Find…" && $0.shortcut == "⌘f" })
+        #expect(menuEntries.contains { $0.action == "Save" && $0.shortcut == "⌘S" })
+        #expect(menuEntries.contains { $0.action == "Find…" && $0.shortcut == "⌘F" })
         #expect(menuEntries.contains { $0.action == "Focus Mode" && $0.shortcut == "⇧⌘F" })
         #expect(menuEntries.contains { $0.action == "Edit Theme…" && $0.shortcut == "⇧⌘E" })
         // The ⌘/ item lists itself — self-referentially complete.
@@ -160,6 +160,19 @@ struct OnboardingTests {
         #expect(TipCenter.claimSessionOnce(for: tip))
         UserDefaults.standard.removeObject(forKey: TipCenter.dismissedKeyPrefix + "test-tip")
         UserDefaults.standard.removeObject(forKey: TipCenter.dismissedKeyPrefix + "other-tip")
+    }
+
+    @Test func aTipLeavesByItself() async throws {
+        let tip = TipCenter.Tip(id: "test-\(UUID().uuidString)", message: "Hello")
+        defer { UserDefaults.standard.removeObject(forKey: TipCenter.dismissedKeyPrefix + tip.id) }
+        let host = NSView()
+        let banner = TipBannerView(tip: tip)
+        host.addSubview(banner)
+        banner.onDismiss = { banner.removeFromSuperview() }
+        banner.leave(after: .milliseconds(20))
+        for _ in 0..<200 where !host.subviews.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(host.subviews.isEmpty || NSWorkspace.shared.isVoiceOverEnabled)
+        #expect(TipCenter.isDismissed(tip.id) || NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     @Test func tipBannerShowsInADocumentWindowAndRemovesItself() throws {

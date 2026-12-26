@@ -220,7 +220,7 @@ struct ExternalDropTests {
         var droppedFiles: [URL]?
         var droppedText = false
         var droppedURL = false
-        view.onDropFiles = { urls, _ in droppedFiles = urls }
+        view.onDropFiles = { urls, _, _ in droppedFiles = urls }
         view.onDropText = { _, _, _, _ in droppedText = true }
         view.onDropURL = { _, _, _, _ in droppedURL = true }
 

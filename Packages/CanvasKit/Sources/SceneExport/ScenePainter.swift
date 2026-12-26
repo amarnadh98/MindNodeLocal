@@ -1,3 +1,4 @@
+import CanvasKit
 import CoreGraphics
 import MapRender
 
@@ -25,6 +26,14 @@ public enum ScenePainter {
         }
 
         context.translateBy(x: -export.bounds.minX, y: -export.bounds.minY)
+
+        for drawing in export.drawings where drawing.element.liesBehindMap {
+            SketchRenderer.draw(drawing, variant: export.variant, in: context)
+        }
+        for boundary in export.boundaries {
+            RelationRenderer.draw(
+                boundary: RelationVisuals.boundaryVisual(boundary), measurer: measurer, in: context)
+        }
 
         for branch in export.branches {
             // The canvas draws tapered connectors as filled offset
@@ -63,6 +72,17 @@ public enum ScenePainter {
             NodeRenderer.draw(
                 style: node.style, title: node.title, decorations: node.decorations,
                 measurer: measurer, media: node.media, in: context, frame: node.frame)
+        }
+
+        for summary in export.summaries {
+            RelationRenderer.draw(summary: RelationVisuals.summaryVisual(summary), in: context)
+        }
+        for connection in export.connections {
+            RelationRenderer.draw(
+                connection: RelationVisuals.connectionVisual(connection), measurer: measurer, in: context)
+        }
+        for drawing in export.drawings where !drawing.element.liesBehindMap {
+            SketchRenderer.draw(drawing, variant: export.variant, in: context)
         }
         context.restoreGState()
     }

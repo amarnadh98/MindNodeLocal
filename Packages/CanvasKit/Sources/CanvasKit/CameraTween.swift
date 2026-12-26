@@ -12,6 +12,10 @@ public enum CameraEasing {
     /// The slide-change camera duration for presentations: 600 ms,
     /// the top of §7.6's 450–600 ms camera band.
     public static let slideDuration: CFTimeInterval = 0.6
+    /// Zoom steps and jumps the user repeats: short enough to chain.
+    public static let stepDuration: CFTimeInterval = 0.2
+    /// Fit / zoom to selection / smart magnify.
+    public static let fitDuration: CFTimeInterval = 0.38
     /// §7.6 Reduce Motion: camera moves become a 120 ms crossfade.
     public static let reduceMotionCrossfade: CFTimeInterval = 0.12
 
@@ -35,12 +39,30 @@ public enum CameraEasing {
 
     /// The camera `progress` (0…1) of the way from `start` to `end`.
     public static func interpolate(from start: Camera, to end: Camera, progress: Double) -> Camera {
-        let eased = value(at: progress)
+        blend(from: start, to: end, fraction: value(at: progress))
+    }
+
+    /// Fast start, soft landing: for moves the user just asked for.
+    public static func easeOut(_ progress: Double) -> Double {
+        1 - pow(1 - min(max(progress, 0), 1), 3)
+    }
+
+    /// The camera `fraction` of the way along. Scale moves geometrically
+    /// (equal steps look equal) and the origin follows so that the screen
+    /// point both cameras agree on never drifts.
+    static func blend(from start: Camera, to end: Camera, fraction: Double) -> Camera {
+        if fraction <= 0 { return start }
+        if fraction >= 1 { return end }
+        let scale = start.scale * pow(end.scale / start.scale, fraction)
+        let span = 1 / end.scale - 1 / start.scale
+        let along =
+            abs(end.scale / start.scale - 1) < 0.001
+            ? fraction : (1 / scale - 1 / start.scale) / span
         return Camera(
             origin: CGPoint(
-                x: start.origin.x + (end.origin.x - start.origin.x) * eased,
-                y: start.origin.y + (end.origin.y - start.origin.y) * eased),
-            scale: start.scale + (end.scale - start.scale) * eased)
+                x: start.origin.x + (end.origin.x - start.origin.x) * along,
+                y: start.origin.y + (end.origin.y - start.origin.y) * along),
+            scale: scale)
     }
 }
 

@@ -27,6 +27,8 @@ public enum DocumentIO {
             return try XMindIO.importDocument(archive: data)
         case DocumentFormats.mindnode.id:
             return try MindNodeIO.importDocument(archive: data)
+        case DocumentFormats.excalidraw.id:
+            return try ExcalidrawIO.importDocument(data)
         default:
             throw DocumentIOError.notImplemented("import of \(format.displayName) is a later slice")
         }
@@ -44,6 +46,8 @@ public enum DocumentIO {
             text = PlainTextOutlineIO.exportDocument(model)
         case DocumentFormats.freemind.id:
             text = FreeMindIO.exportDocument(model)
+        case DocumentFormats.excalidraw.id:
+            return try ExcalidrawIO.exportDocument(model.drawings ?? [])
         default:
             throw DocumentIOError.notImplemented("export of \(format.displayName) is a later slice")
         }

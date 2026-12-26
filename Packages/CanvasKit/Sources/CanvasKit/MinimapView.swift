@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import MapCore
+import MapRender
 
 /// The scene→minimap fit transform (F-CAN-6): the mapping from model
 /// space to minimap-local points (flipped, y-down — the same convention
@@ -132,7 +133,7 @@ public final class MinimapView: NSView {
             }
             rebuildSnapshot()
             updateVisibility()
-            needsDisplay = true
+            contentLayerView.needsDisplay = true
         }
     }
 
@@ -142,7 +143,7 @@ public final class MinimapView: NSView {
         didSet {
             guard camera != oldValue else { return }
             updateVisibility()
-            needsDisplay = true
+            contentLayerView.needsDisplay = true
         }
     }
 
@@ -151,7 +152,7 @@ public final class MinimapView: NSView {
         didSet {
             guard viewportSize != oldValue else { return }
             updateVisibility()
-            needsDisplay = true
+            contentLayerView.needsDisplay = true
         }
     }
 
@@ -176,6 +177,10 @@ public final class MinimapView: NSView {
     /// The Liquid Glass background; hidden under Reduce Transparency,
     /// where `draw` paints a solid window background instead.
     let effectView = NSVisualEffectView()
+
+    /// Draws the scene image and viewport rect ABOVE the material: a
+    /// view's own `draw` lands underneath its subviews.
+    private lazy var contentLayerView = MinimapContentView(minimap: self)
 
     /// Notification center for accessibility-display changes, stored so
     /// the nonisolated `deinit` can unsubscribe without touching
@@ -225,6 +230,9 @@ public final class MinimapView: NSView {
         effectView.frame = bounds
         effectView.autoresizingMask = [.width, .height]
         addSubview(effectView)
+        contentLayerView.frame = bounds
+        contentLayerView.autoresizingMask = [.width, .height]
+        addSubview(contentLayerView)
 
         workspaceNotifications.addObserver(
             self,
@@ -242,6 +250,7 @@ public final class MinimapView: NSView {
     private func refreshReduceTransparencyFallback() {
         effectView.isHidden = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         needsDisplay = true
+        contentLayerView.needsDisplay = true
     }
 
     // MARK: geometry upkeep
@@ -291,18 +300,20 @@ public final class MinimapView: NSView {
     }
 
     /// F-CAN-6's auto-hide: hidden when the user turned it off, or while
-    /// the whole map already fits the viewport.
+    /// the whole map already fits the viewport, or while the view is so
+    /// small that the minimap would take over a third of a side.
     func updateVisibility() {
         let fits = MinimapGeometry.mapFitsViewport(
             camera: camera, viewportSize: viewportSize, sceneBounds: scene?.bounds ?? .null)
-        isHidden = !preferredVisible || fits
+        let crowds =
+            viewportSize != .zero
+            && (Self.defaultSize.width * 3 > viewportSize.width || Self.defaultSize.height * 3 > viewportSize.height)
+        isHidden = !preferredVisible || fits || crowds
     }
 
     /// Renders the simplified scene (node rects in their branch colours,
-    /// no text — F-CAN-6) into the cached image. The bitmap uses the
-    /// projection's y-down coordinates directly, and the blit goes
-    /// through `NSImage.draw(in:respectFlipped:)`, which lands it upright
-    /// in this flipped view.
+    /// no text — F-CAN-6) into the cached image, upright, as
+    /// `NSImage.draw(in:respectFlipped:)` expects it.
     private func rebuildSnapshot() {
         sceneImage = nil
         snapshotRebuildCount += 1
@@ -328,20 +339,52 @@ public final class MinimapView: NSView {
                 space: colorSpace,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
-        bitmap.scaleBy(x: backing, y: backing)
+        // A bitmap's origin is at the bottom; the projection's is at the top.
+        bitmap.translateBy(x: 0, y: CGFloat(pixelsHigh))
+        bitmap.scaleBy(x: backing, y: -backing)
 
         for node in scene.nodes.values {
-            let rect = projection.rect(for: node.frame)
-            guard rect.width >= 0.5, rect.height >= 0.5 else { continue }
+            // In a huge map every node is a speck, and still shows.
+            var rect = projection.rect(for: node.frame)
+            rect = rect.insetBy(dx: min(0, (rect.width - 1) / 2), dy: min(0, (rect.height - 1) / 2))
             // Filled levels use their fill; underline levels have no
             // fill and show their branch colour.
             guard let color = node.style.fillColor ?? node.style.borderColor else { continue }
-            bitmap.setFillColor(color)
+            // A tinted fill is nearly invisible at this size.
+            bitmap.setFillColor(color.alpha < 0.7 ? color.copy(alpha: 0.7) ?? color : color)
             let radius = min(
                 min(rect.width, rect.height) / 2, node.style.cornerRadius * projection.scale)
             bitmap.addPath(
                 CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             bitmap.fillPath()
+        }
+
+        let origin = projection.rect(for: .zero).origin
+        bitmap.translateBy(x: origin.x, y: origin.y)
+        bitmap.scaleBy(x: projection.scale, y: projection.scale)
+        bitmap.setLineWidth(1.2 / projection.scale)
+        for drawing in scene.drawings {
+            let element = drawing.element
+            bitmap.saveGState()
+            defer { bitmap.restoreGState() }
+            bitmap.concatenate(drawing.turn)
+            let path = CGMutablePath()
+            if let route = drawing.route {
+                path.addPath(route)
+            } else if element.kind == .pen {
+                path.addLines(between: element.cgPoints)
+            } else {
+                path.addPath(SketchShape.outline(element.kind, in: element.frame, rounded: false))
+            }
+            if let fill = element.kind == .image ? "gray" : element.style.fill, element.liesBehindMap {
+                bitmap.setFillColor(SketchPalette.fill(fill, variant: scene.variant))
+                bitmap.addPath(path)
+                bitmap.fillPath()
+            }
+            guard element.style.hasStroke else { continue }
+            bitmap.setStrokeColor(SketchPalette.stroke(element.style.stroke, variant: scene.variant))
+            bitmap.addPath(path)
+            bitmap.strokePath()
         }
 
         if let image = bitmap.makeImage() {
@@ -361,6 +404,11 @@ public final class MinimapView: NSView {
             context.setFillColor(NSColor.windowBackgroundColor.cgColor)
             context.fill(bounds)
         }
+    }
+
+    /// The map itself: the cached scene image plus the viewport rect.
+    fileprivate func drawContent() {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         guard let sceneImage, let projection else { return }
         context.saveGState()
         context.clip(to: bounds)
@@ -432,4 +480,22 @@ public final class MinimapView: NSView {
         onCameraChange?(camera)
         return true
     }
+}
+
+/// The minimap's drawing surface, above its material. Never hit: clicks
+/// belong to the minimap itself.
+private final class MinimapContentView: NSView {
+    private unowned let minimap: MinimapView
+
+    init(minimap: MinimapView) {
+        self.minimap = minimap
+        super.init(frame: .zero)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { minimap.drawContent() }
 }

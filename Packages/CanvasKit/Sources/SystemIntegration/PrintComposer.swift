@@ -113,13 +113,10 @@ public enum PrintComposer {
     private static func wholeMapExport(
         model: MapModel, measurer: TextMeasurer
     ) throws -> ExportScene {
-        guard model.roots.contains(where: { model.nodes[$0] != nil }) else {
-            throw SceneExportError.emptyScene
-        }
         let scene = SceneGeometry.build(model: model, variant: .light, measurer: measurer)
         let export = ExportGeometry.content(
             scene: scene, model: model, content: .wholeMap, margin: 24)
-        guard !export.nodes.isEmpty else { throw SceneExportError.emptyScene }
+        guard !export.isEmpty else { throw SceneExportError.emptyScene }
         return export
     }
 
@@ -336,8 +333,14 @@ public enum PrintComposer {
                 branches.append(branch)
             }
         }
-        return ExportScene(
+        var page = ExportScene(
             nodes: nodes, branches: branches, bounds: pageRect, canvasColor: export.canvasColor)
+        page.boundaries = export.boundaries.filter { $0.bounds.intersects(visible) }
+        page.summaries = export.summaries.filter { $0.bounds.intersects(visible) }
+        page.connections = export.connections.filter { $0.bounds.intersects(visible) }
+        page.drawings = export.drawings.filter { $0.paintBounds.intersects(visible) }
+        page.variant = export.variant
+        return page
     }
 
     // MARK: outline pages

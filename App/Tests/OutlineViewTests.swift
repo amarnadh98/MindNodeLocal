@@ -30,10 +30,68 @@ struct OutlineViewTests {
         #expect(controller.documentSplitView.arrangedSubviews.first === outline.view)
         #expect(controller.documentSplitView.arrangedSubviews.last === controller.canvas)
 
+        #expect(outline.view.frame.width >= 220)
+        #expect(controller.canvas.frame.width > outline.view.frame.width)
+
+        // Coming back from one pane alone, both are there again.
+        controller.showOutlineViewAction(nil)
+        controller.showSideBySideViewAction(nil)
+        #expect(controller.documentSplitView.arrangedSubviews == [outline.view, controller.canvas])
+        #expect(outline.view.frame.width >= 220 && controller.canvas.frame.width > 220)
+
         // ⌘1: the map alone; the same canvas instance, state intact.
         controller.showMapViewAction(nil)
         #expect(controller.window?.contentView === controller.canvas)
         #expect(controller.activeViewMode == .map)
+    }
+
+    /// Behind the map the outline rests, and has caught up when it shows.
+    @Test func theOutlineCatchesUpWhenShown() throws {
+        let (document, controller) = try Self.makeShownDocument()
+        defer { document.close() }
+        let outline = controller.outlineController
+        let root = try #require(document.model.roots.first)
+        controller.showOutlineViewAction(nil)
+        controller.showMapViewAction(nil)
+        let rows = outline.outlineView.numberOfRows
+        try document.store.perform(
+            .addChild(parent: root, index: nil, node: Node(id: "late", title: NodeTitle(text: "Late"))))
+        controller.canvas.setSelection(["late"])
+        #expect(outline.outlineView.numberOfRows == rows)
+        controller.showSideBySideViewAction(nil)
+        #expect(outline.outlineView.numberOfRows == rows + 1)
+        #expect(outline.selectedRowIDs() == ["late"])
+    }
+
+    @Test func anEmptyOutlineSaysWhatItIsForAndTakesItsFirstIdea() throws {
+        let document = MapDocument()
+        document.startsAsDiagram = true
+        document.makeWindowControllers()
+        defer { document.close() }
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        controller.showWindow(nil)
+        controller.showOutlineViewAction(nil)
+        let outline = controller.outlineController
+        controller.window?.layoutIfNeeded()
+        #expect(!outline.emptyHint.isHidden)
+        #expect(outline.emptyHint.frame.width > 100)
+        #expect(outline.view.bounds.contains(outline.emptyHint.frame))
+
+        controller.addRootAction(nil)
+        #expect(outline.emptyHint.isHidden)
+        #expect(outline.editingRowID == document.model.roots.first)
+        #expect(!controller.canvas.isEditing)
+
+        outline.editingTextView?.insertText("First", replacementRange: NSRange(location: 0, length: 0))
+
+        // On the map it is in view, words and all, below the floating tools.
+        controller.showMapViewAction(nil)
+        #expect(document.model.nodes.values.first?.title.text == "First")
+        let canvas = controller.canvas
+        let id = try #require(document.model.roots.first)
+        let node = try #require(canvas.scene?.nodes[id]?.frame)
+        let tools = try #require(controller.drawingChrome.palette?.frame)
+        #expect(canvas.cameraDestination.screenPoint(for: node.origin).y > tools.maxY)
     }
 
     /// AppKit asks the delegate for `outlineView(_:rowViewForItem:)`. The

@@ -81,7 +81,10 @@ struct StatusBarTests {
             origin: controller.canvas.camera.origin, scale: 2)
         #expect(bar.snapshot.zoomPercent == 200)
         controller.resetZoomFromStatusBar()
-        #expect(DocumentWindowController.zoomPercent(of: controller.canvas.camera.scale) == 100)
+        // The zoom glides there; the bar follows the camera's own frames.
+        let target = controller.canvas.cameraDestination
+        #expect(DocumentWindowController.zoomPercent(of: target.scale) == 100)
+        controller.canvas.moveCamera(to: target, duration: 0)
         #expect(bar.snapshot.zoomPercent == 100)
 
         // Counts are not re-walked by camera frames: a pan keeps the

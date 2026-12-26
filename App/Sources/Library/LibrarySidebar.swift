@@ -36,9 +36,11 @@ struct LibrarySplitView: View {
                         Label("Add Folder…", systemImage: "plus")
                     }
                 }
-                Section("Tags") {
-                    ForEach(model.finderTags, id: \.self) { tag in
-                        label(tag, "tag", .finderTag(tag))
+                if !model.finderTags.isEmpty {
+                    Section("Tags") {
+                        ForEach(model.finderTags, id: \.self) { tag in
+                            label(tag, "tag", .finderTag(tag))
+                        }
                     }
                 }
                 Section {
@@ -48,9 +50,11 @@ struct LibrarySplitView: View {
                 }
             }
             .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 320)
         } detail: {
             LibraryView()
                 .toolbar { libraryToolbar }
+                .searchable(text: $model.searchQuery, prompt: "Search maps and their contents")
         }
         .navigationTitle("Library")
     }
@@ -67,15 +71,11 @@ struct LibrarySplitView: View {
     @ToolbarContentBuilder
     private var libraryToolbar: some ToolbarContent {
         ToolbarItem {
-            TextField("Search", text: $model.searchQuery)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-                .accessibilityLabel("Search maps and their contents")
-        }
-        ToolbarItem {
-            Toggle(isOn: $model.showsGrid) {
-                Label(model.showsGrid ? "List View" : "Grid View", systemImage: "list.bullet")
+            Picker("View", selection: $model.showsGrid) {
+                Label("Grid", systemImage: "square.grid.2x2").tag(true)
+                Label("List", systemImage: "list.bullet").tag(false)
             }
+            .pickerStyle(.segmented)
             .help("Switch between grid and list")
         }
         ToolbarItemGroup {

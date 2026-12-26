@@ -50,8 +50,11 @@ extension CanvasView {
             layerTree.root.frame = CGRect(origin: .zero, size: bounds.size)
             backing.addSublayer(layerTree.root)
         }
+        if relationPreviewLayer.superlayer == nil {
+            layerTree.content.addSublayer(relationPreviewLayer)
+        }
         if ghostOverlay.container.superlayer == nil {
-            layerTree.root.addSublayer(ghostOverlay.container)
+            layerTree.content.addSublayer(ghostOverlay.container)
         }
     }
 

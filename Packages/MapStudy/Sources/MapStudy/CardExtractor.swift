@@ -39,6 +39,8 @@ public struct Card: Sendable, Equatable, Hashable {
 ///   **inside a branch marked Study** (`study.deck`, the "Make Study
 ///   Deck" flag on an ancestor or the node itself) and it has children
 ///   or a note; "leaf nodes without a note are not cards by default".
+///   Outside a deck it is a card once it has been studied (ADR-0051), so
+///   what "Study Document" taught comes back for review.
 ///
 /// Cloze markup in a title or note is explicit intent, so cloze cards are
 /// derived whenever the node is not `off`, regardless of decks or the auto
@@ -137,7 +139,9 @@ public enum CardExtractor {
             let isBasic: Bool
             switch policy {
             case .on: isBasic = true
-            case .auto: isBasic = inDeck && (!node.children.isEmpty || !note.isEmpty)
+            case .auto:
+                isBasic =
+                    (inDeck || node.study?.fsrs != nil) && (!node.children.isEmpty || !note.isEmpty)
             case .off: isBasic = false
             }
             if isBasic {
@@ -185,6 +189,7 @@ public enum CardExtractor {
                 // Summary cards follow the range parent's deck like any
                 // other auto card (F-STD-1).
                 inDeck || summaryNode.study?.card == .on
+                    || summaryNode.study?.fsrsByCard?["s:" + summary.id] != nil
             else { return nil }
             let prompt = parent.children[firstIndex...lastIndex]
                 .compactMap { map.nodes[$0]?.title.text }

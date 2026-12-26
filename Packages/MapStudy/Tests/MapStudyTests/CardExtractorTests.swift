@@ -94,6 +94,23 @@ struct CardExtractorTests {
         #expect(!ids.contains("off"))
     }
 
+    @Test func aStudiedCardStaysOneWithoutADeck() throws {
+        var model = map(
+            [
+                node("root", title: "Caching", children: ["studied", "new"]),
+                node("studied", parent: "root", title: "Eviction", note: "LRU"),
+                node("new", parent: "root", title: "Write-through", note: "Both at once"),
+            ], roots: ["root"])
+        #expect(CardExtractor.extract(from: model).isEmpty)
+        let card = try #require(CardExtractor.extractAll(from: model).first { $0.id == "studied" })
+        let state = FSRSCard.new(now: Date(timeIntervalSince1970: 1_800_000_000)).persisted()
+        model.nodes["studied"]?.study = StudyStates.writing(state, for: card, in: nil)
+        #expect(CardExtractor.extract(from: model).map(\.id) == ["studied"])
+        // "Not a card" still wins.
+        model.nodes["studied"]?.study?.card = .off
+        #expect(CardExtractor.extract(from: model).isEmpty)
+    }
+
     @Test func theDeckMarkItselfCountsAsInsideTheDeck() {
         var model = map(
             [

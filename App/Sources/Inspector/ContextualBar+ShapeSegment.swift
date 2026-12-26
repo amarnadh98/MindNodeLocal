@@ -20,13 +20,14 @@ extension ContextualBarController {
         segment.segmentCount = 2
         segment.setLabel("Box", forSegment: 0)
         segment.setLabel("Line", forSegment: 1)
-        segment.segmentStyle = .texturedRounded
+        segment.segmentStyle = .automatic
         segment.controlSize = .small
-        segment.trackingMode = .selectAny
+        segment.trackingMode = .selectOne
         segment.setToolTip("Box", forSegment: 0)
         segment.setToolTip("Line", forSegment: 1)
         segment.action = #selector(shapeSegmentChosen(_:))
         segment.target = self
+        segment.refusesFirstResponder = true
         segment.setAccessibilityLabel("Node shape")
         return segment
     }
@@ -35,8 +36,7 @@ extension ContextualBarController {
     /// neither for a mixed selection. The segment lives inside the
     /// bar's stack view (the bar is built once and reused).
     func syncShapeSegment() {
-        guard let stack = bar?.subviews.compactMap({ $0 as? NSStackView }).first,
-            let segment = stack.views.compactMap({ $0 as? NSSegmentedControl }).first
+        guard let segment = controls?.views.compactMap({ $0 as? NSSegmentedControl }).first
         else { return }
         let isBox = host?.selectionShapeClass()
         segment.setSelected(isBox == true, forSegment: 0)

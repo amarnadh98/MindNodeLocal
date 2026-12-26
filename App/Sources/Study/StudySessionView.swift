@@ -12,10 +12,8 @@ import MapStudy
 /// closures. VoiceOver reads every piece — card, answers, grades and
 /// the summary are real controls and static text with labels.
 ///
-/// The answer reveal is a small self-contained animation here
-/// (§7.6's 250 ms fade + 8 pt slide, staggered 60 ms) —
-/// TODO(M6 RevealEngine): swap the manual animation for the shared
-/// reveal overlay once F-STD-5 lands on the same engine.
+/// The card and its answers share one scrolling column, centred while it
+/// fits; the buttons keep one place at the bottom.
 @MainActor
 final class StudySessionView: NSView {
     struct Styling {
@@ -45,11 +43,13 @@ final class StudySessionView: NSView {
     private let progressField = NSTextField(labelWithString: "")
     private let showAnswerButton = NSButton(title: "Show Answer", target: nil, action: nil)
     private var gradeButtons: [NSButton] = []
-    private var answerFields: [NSTextField] = []
-    private var summaryFields: [NSTextField] = []
+    private(set) var answerFields: [NSTextField] = []
+    private(set) var summaryFields: [NSTextField] = []
     private(set) var revealed = false
 
-    let minimap = SessionMinimapView(frame: .zero)
+    let minimap = SessionMinimapView(frame: NSRect(origin: .zero, size: SessionMinimapView.preferredSize))
+    let cardScroll = NSScrollView()
+    private let column = FlippedColumn()
     private let doneButton = NSButton(title: "Done", target: nil, action: nil)
 
     private let styling: Styling
@@ -65,6 +65,7 @@ final class StudySessionView: NSView {
         breadcrumbField.textColor = .secondaryLabelColor
         breadcrumbField.alignment = .center
         breadcrumbField.font = .systemFont(ofSize: 13, weight: .regular)
+        breadcrumbField.lineBreakMode = .byTruncatingHead
         frontField.alignment = .center
         frontField.maximumNumberOfLines = 0
         frontField.textColor = styling.textColor
@@ -73,7 +74,9 @@ final class StudySessionView: NSView {
         progressField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         progressField.alignment = .right
 
-        showAnswerButton.bezelStyle = .recessed
+        showAnswerButton.bezelStyle = .push
+        showAnswerButton.bezelColor = .controlAccentColor
+        showAnswerButton.toolTip = "Space"
         showAnswerButton.controlSize = .large
         showAnswerButton.font = .systemFont(ofSize: 15, weight: .semibold)
         showAnswerButton.action = #selector(showAnswerAction(_:))
@@ -84,7 +87,9 @@ final class StudySessionView: NSView {
         // scheduler's next-interval preview ("Good · 4d").
         for grade in Grade.ascending {
             let button = NSButton(title: "", target: nil, action: nil)
-            button.bezelStyle = .recessed
+            button.bezelStyle = .push
+            button.controlSize = .large
+            button.toolTip = grade == .good ? "3 or Space" : "\(grade.value)"
             button.font = .systemFont(ofSize: 14, weight: .medium)
             button.tag = grade.value
             button.action = #selector(gradeAction(_:))
@@ -93,14 +98,21 @@ final class StudySessionView: NSView {
             gradeButtons.append(button)
         }
 
-        doneButton.bezelStyle = .recessed
+        doneButton.bezelStyle = .push
+        doneButton.controlSize = .large
+        doneButton.keyEquivalent = "\r"
         doneButton.action = #selector(doneAction(_:))
         doneButton.target = self
         doneButton.isHidden = true
 
-        addSubview(breadcrumbField)
+        cardScroll.drawsBackground = false
+        cardScroll.hasVerticalScroller = true
+        cardScroll.autohidesScrollers = true
+        cardScroll.documentView = column
+        column.addSubview(breadcrumbField)
+        column.addSubview(frontField)
+        addSubview(cardScroll)
         addSubview(progressField)
-        addSubview(frontField)
         addSubview(showAnswerButton)
         gradeButtons.forEach(addSubview)
         addSubview(minimap)
@@ -130,7 +142,8 @@ final class StudySessionView: NSView {
         progressField.stringValue = progress
         frontField.setAccessibilityLabel("Card, \(front)")
         revealCleanup()
-        needsLayout = true
+        layoutCard()
+        cardScroll.contentView.scroll(to: .zero)
     }
 
     /// The four grade buttons' next-interval labels ("Good · 4d").
@@ -154,32 +167,41 @@ final class StudySessionView: NSView {
         for button in gradeButtons {
             button.isHidden = false
         }
-        // TODO(M6 RevealEngine): the manual stagger below becomes the
-        // shared reveal overlay's job once presentations land on it.
-        Task { @MainActor [weak self] in
-            for line in lines {
-                guard let self else { return }
-                let field = NSTextField(wrappingLabelWithString: line)
-                field.alignment = .center
-                field.textColor = styling.textColor
-                field.font = styling.answerFont
-                field.setAccessibilityLabel("Answer, \(line)")
-                self.addSubview(field)
-                self.answerFields.append(field)
-                field.alphaValue = reduceMotion ? 1 : 0
-                self.layoutAnswerFields()
-                let finalOrigin = field.frame.origin
-                if !reduceMotion {
-                    field.setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y + 8))
-                    NSAnimationContext.beginGrouping()
-                    NSAnimationContext.current.duration = 0.25
-                    field.animator().setFrameOrigin(finalOrigin)
-                    field.animator().alphaValue = 1
-                    NSAnimationContext.endGrouping()
-                    try? await Task.sleep(for: .milliseconds(60))
-                }
-            }
+        let before = frontField.frame.minY
+        answerFields = lines.map { line in
+            let field = NSTextField(wrappingLabelWithString: line)
+            field.alignment = .center
+            field.textColor = styling.textColor
+            field.font = styling.answerFont
+            field.setAccessibilityLabel("Answer, \(line)")
+            column.addSubview(field)
+            return field
         }
+        layoutCard()
+        guard !reduceMotion else { return }
+        let shift = before - frontField.frame.minY
+        for field in [breadcrumbField, frontField] { slide(field, from: shift, after: 0, fades: false) }
+        for (index, field) in answerFields.enumerated() {
+            slide(field, from: 8, after: min(Double(index) * 0.06, 0.6), fades: true)
+        }
+    }
+
+    /// Shows `view` arriving at its place, without moving the view itself.
+    private func slide(_ view: NSView, from offset: CGFloat, after delay: TimeInterval, fades: Bool) {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        func animate(_ key: String, from start: CGFloat, to end: CGFloat) {
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = start
+            animation.toValue = end
+            animation.duration = 0.25
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+            animation.fillMode = .backwards
+            layer.add(animation, forKey: "reveal-\(key)")
+        }
+        animate("transform.translation.y", from: offset, to: 0)
+        if fades { animate("opacity", from: 0, to: 1) }
     }
 
     /// Clears the answer area and hides the grade buttons (next card).
@@ -198,6 +220,9 @@ final class StudySessionView: NSView {
         }
         summaryFields = []
         doneButton.isHidden = true
+        cardScroll.isHidden = false
+        progressField.isHidden = false
+        minimap.isHidden = false
     }
 
     /// The end-of-session summary (F-STD-4: reviewed, accuracy, time,
@@ -205,6 +230,9 @@ final class StudySessionView: NSView {
     func showSummary(_ lines: [String]) {
         revealCleanup()
         showAnswerButton.isHidden = true
+        cardScroll.isHidden = true
+        progressField.isHidden = true
+        minimap.isHidden = true
         for (index, line) in lines.enumerated() {
             let field = NSTextField(labelWithString: line)
             field.alignment = .center
@@ -220,12 +248,16 @@ final class StudySessionView: NSView {
         needsLayout = true
     }
 
-    /// The empty-queue celebration (F-ONB-3: "nothing due" is designed,
-    /// not defaulted).
-    func showEmptyState() {
-        revealCleanup()
-        showAnswerButton.isHidden = true
-        showSummary(["Nothing due — you're all caught up.", "Come back tomorrow, or add a new deck."])
+    /// Nothing to show (F-ONB-3): either all is learned for today, or
+    /// there are no cards at all and this says how to get some.
+    func showEmptyState(hasCards: Bool, dueOnly: Bool) {
+        if hasCards {
+            showSummary(["Nothing due — you're all caught up.", "Come back tomorrow, or study another map."])
+        } else if dueOnly {
+            showSummary(["No study decks yet", "Select a branch and choose Study ▸ Make Study Deck."])
+        } else {
+            showSummary(["No cards yet", "A node becomes a card once it has children or a note."])
+        }
     }
 
     // MARK: layout
@@ -236,15 +268,9 @@ final class StudySessionView: NSView {
         let height = bounds.height
 
         progressField.frame = NSRect(x: width - 130, y: 12, width: 118, height: 16)
-        minimap.frame = NSRect(
-            x: width - SessionMinimapView.preferredSize.width - 16, y: 34,
-            width: SessionMinimapView.preferredSize.width, height: SessionMinimapView.preferredSize.height)
-        breadcrumbField.frame = NSRect(x: 16, y: 44, width: width - 32, height: 18)
-        frontField.frame = NSRect(x: 48, y: 96, width: width - 96, height: 140)
-        frontField.cell?.wraps = true
-        showAnswerButton.frame = NSRect(x: width / 2 - 70, y: 260, width: 140, height: 32)
-
-        layoutAnswerFields()
+        minimap.frame.origin = NSPoint(x: width - minimap.frame.width - 16, y: 34)
+        showAnswerButton.frame = NSRect(x: width / 2 - 80, y: height - 56, width: 160, height: 32)
+        layoutCard()
         layoutGradeButtons(width: width, height: height)
 
         var summaryY: CGFloat = height / 2 - 40
@@ -258,14 +284,28 @@ final class StudySessionView: NSView {
         }
     }
 
-    private func layoutAnswerFields() {
-        var y: CGFloat = 320
-        for field in answerFields {
-            field.sizeToFit()
-            let fieldWidth = min(max(field.frame.width + 8, 120), bounds.width - 64)
+    /// The breadcrumb, the front and the answers in one column: centred
+    /// while they fit, scrolling when they don't.
+    private func layoutCard() {
+        let columnWidth = min(bounds.width - 96, 640)
+        let clearsMinimap = bounds.midX + columnWidth / 2 < bounds.width - minimap.frame.width - 24
+        let top = clearsMinimap ? 40 : 34 + minimap.frame.height + 12
+        cardScroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top - 72, 0))
+        let fields = [breadcrumbField, frontField] + answerFields
+        let gaps: [CGFloat] = [8, 24] + answerFields.map { _ in 10 }
+        let heights = fields.map { field in
+            field.stringValue.isEmpty
+                ? 0
+                : field.sizeThatFits(NSSize(width: columnWidth, height: .greatestFiniteMagnitude)).height.rounded(.up)
+        }
+        let total = zip(heights, gaps).reduce(0) { $0 + $1.0 + $1.1 }
+        let room = cardScroll.contentSize
+        column.frame = NSRect(x: 0, y: 0, width: room.width, height: max(total, room.height))
+        var y = max((room.height - total) / 2, 0)
+        for (index, field) in fields.enumerated() {
             field.frame = NSRect(
-                x: bounds.midX - fieldWidth / 2, y: y, width: fieldWidth, height: field.frame.height + 2)
-            y += field.frame.height + 10
+                x: (bounds.width - columnWidth) / 2, y: y.rounded(), width: columnWidth, height: heights[index])
+            y += heights[index] + gaps[index]
         }
     }
 
@@ -297,6 +337,12 @@ final class StudySessionView: NSView {
             onGrade?(.good)
         case ("4", false):
             onGrade?(.easy)
+        case ("\u{F700}", _), ("\u{F701}", _):
+            let clip = cardScroll.contentView
+            let step: CGFloat = characters == "\u{F700}" ? -60 : 60
+            let end = max(column.frame.height - clip.bounds.height, 0)
+            clip.scroll(to: NSPoint(x: 0, y: min(max(clip.bounds.minY + step, 0), end)))
+            cardScroll.reflectScrolledClipView(clip)
         case ("\u{1b}", _):
             onCancel?()
         default:
@@ -333,4 +379,8 @@ final class StudySessionView: NSView {
         case .easy: "Easy"
         }
     }
+}
+
+private final class FlippedColumn: NSView {
+    override var isFlipped: Bool { true }
 }

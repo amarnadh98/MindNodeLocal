@@ -2,6 +2,7 @@ import CanvasKit
 import CoreGraphics
 import Foundation
 import MapCore
+import MapRender
 
 /// The subset of a scene an export renders: the filtered nodes and
 /// branches, and the content bounds (margin included) every exporter
@@ -11,11 +12,18 @@ public struct ExportScene {
     /// `ExportGeometry.content(scene:model:content:margin:)`.
     public let nodes: [SceneNode]
     public let branches: [SceneBranch]
+    public var boundaries: [SceneBoundary] = []
+    public var summaries: [SceneSummary] = []
+    public var connections: [SceneConnection] = []
+    public var drawings: [PlacedDrawing] = []
+    public var variant: ThemeVariant = .light
     /// Content bounds including the requested margin, never smaller than
     /// a point.
     public let bounds: CGRect
     /// The scene's canvas color, for background fills.
     public let canvasColor: CGColor
+
+    public var isEmpty: Bool { nodes.isEmpty && drawings.isEmpty }
 
     public init(
         nodes: [SceneNode], branches: [SceneBranch], bounds: CGRect, canvasColor: CGColor
@@ -62,11 +70,35 @@ public enum ExportGeometry {
             bounds = bounds.union(branchRect)
         }
 
+        // A partial export keeps only what lies wholly inside it.
+        let boundaries = scene.boundaries.filter { $0.memberIDs.allSatisfy(visible.contains) }
+        let summaries = scene.summaries.filter { visible.contains($0.nodeID) }
+        let connections = scene.connections.filter {
+            visible.contains($0.fromID) && visible.contains($0.toID)
+        }
+        let drawings: [PlacedDrawing] =
+            switch content {
+            case .wholeMap: scene.drawings
+            case .subtree: []
+            }
+        for rect in boundaries.map(\.bounds) + summaries.map(\.bounds) + connections.map(\.bounds)
+            + drawings.map(\.paintBounds)
+        {
+            bounds = bounds.union(rect)
+        }
+
         if bounds.isNull || bounds.width < 0 || bounds.height < 0 {
             bounds = CGRect(origin: .zero, size: minimumSize)
         }
         bounds = bounds.insetBy(dx: -margin, dy: -margin).integral
-        return ExportScene(nodes: nodes, branches: branches, bounds: bounds, canvasColor: scene.canvasColor)
+        var export = ExportScene(
+            nodes: nodes, branches: branches, bounds: bounds, canvasColor: scene.canvasColor)
+        export.boundaries = boundaries
+        export.summaries = summaries
+        export.connections = connections
+        export.drawings = drawings
+        export.variant = scene.variant
+        return export
     }
 
     /// Document-order ids for `content` (roots, then children

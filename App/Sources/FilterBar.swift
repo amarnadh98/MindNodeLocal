@@ -89,11 +89,21 @@ final class FilterBarView: NSView {
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        // A narrow pane scrolls the controls sideways: they keep their full
+        // names and never push the pane wider, squeezing the outline.
+        let scroll = NSScrollView(frame: bounds)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.verticalScrollElasticity = .none
+        scroll.documentView = stack
+        addSubview(scroll)
+        let clip = scroll.contentView
         NSLayoutConstraint.activate([
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: clip.topAnchor),
+            stack.heightAnchor.constraint(equalTo: clip.heightAnchor),
             textField.widthAnchor.constraint(equalToConstant: 150),
         ])
     }

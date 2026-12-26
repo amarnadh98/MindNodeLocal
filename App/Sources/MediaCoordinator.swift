@@ -58,8 +58,8 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         canvas.onResizeImage = { [weak self] id, size in
             self?.resizeImage(id: id, to: size)
         }
-        canvas.onDropFiles = { [weak self] urls, nodeID in
-            self?.dropFiles(urls, onto: nodeID)
+        canvas.onDropFiles = { [weak self] urls, nodeID, point in
+            self?.dropFiles(urls, onto: nodeID, at: point)
         }
     }
 
@@ -74,6 +74,9 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         cache.media = SceneMediaProvider(
             image: { asset in
                 store.thumbnail(named: asset) { document.assetData(asset) }
+            },
+            picture: { asset in
+                store.thumbnail(named: asset, longEdge: 2048) { document.assetData(asset) }
             },
             marker: { token, tint in
                 SFSymbolGlyphCache.image(token: token, tint: tint)
@@ -145,6 +148,57 @@ final class MediaCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         panel.allowedContentTypes = [.image]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         insertImage(at: url)
+    }
+
+    /// Draw ▸ Insert Picture…: image files placed in the diagram.
+    func pickPictures() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK else { return }
+        insertPictures(at: panel.urls, around: nil)
+    }
+
+    /// Whether an image with no node to go to belongs in the diagram:
+    /// the document has one, or has no mind map.
+    var placesPictures: Bool {
+        guard let canvas = controller?.canvas else { return false }
+        return !canvas.board.elements.isEmpty || canvas.scene?.nodes.isEmpty != false
+    }
+
+    /// Places image files side by side, as one undo step.
+    func insertPictures(at urls: [URL], around point: CGPoint?) {
+        let images = urls.compactMap { try? Data(contentsOf: $0) }
+        if insertPictures(images, around: point) < urls.count { NSSound.beep() }
+    }
+
+    /// Returns how many of `images` could be read and placed.
+    @discardableResult
+    func insertPictures(_ images: [Data], around point: CGPoint?) -> Int {
+        guard let controller, let document = controller.document as? MapDocument,
+            !document.store.isReadOnly
+        else { return 0 }
+        var elements: [DrawElement] = []
+        var x: Double = 0
+        for raw in images {
+            let isVector = MediaAssetStore.isVector(raw)
+            guard let data = isVector ? raw : MediaAssetStore.downscaledImagePNG(raw),
+                let image = MediaAssetStore.decode(data, longEdge: 2048)
+            else { continue }
+            let asset = document.addAsset(data, ext: isVector ? "svg" : "png")
+            guard !asset.isEmpty else { continue }
+            let scale = min(1, 320 / Double(max(image.width, image.height)))
+            let size = (width: Double(image.width) * scale, height: Double(image.height) * scale)
+            elements.append(
+                DrawElement(
+                    kind: .image, x: x, y: 0, width: size.width, height: size.height,
+                    style: DrawStyle(fontSize: 16), asset: asset))
+            x += size.width + 24
+        }
+        controller.insertDrawings(
+            elements, name: elements.count == 1 ? "Insert Picture" : "Insert Pictures", around: point)
+        return elements.count
     }
 
     /// Inserts the image file into every selected node (or a fresh

@@ -41,6 +41,48 @@ extension CanvasLayerTree {
         }
     }
 
+    /// The branches' half of `realizeVisible`, with the same shape: place
+    /// what stays, recycle what left, add what is new.
+    func realizeBranches(
+        _ scene: CanvasScene, camera: Camera, viewport: CGSize, reduceMotion: Bool
+    ) {
+        let expanded = Self.expandedVisibleRect(camera: camera, viewport: viewport)
+        var kept = 0
+        var fresh: [(key: BranchKey, branch: SceneBranch)] = []
+        var hidden: [BranchKey] = []
+        for original in scene.branches {
+            let branch = dragShift.map { original.shifted(by: $0) } ?? original
+            let key = BranchKey(parentID: branch.parentID, childID: branch.childID)
+            let isVisible = expanded.intersects(Self.branchBounds(branch))
+            if let existing = branchLayers[key] {
+                kept += 1
+                if isVisible {
+                    configureBranchLayer(existing, branch: branch, camera: camera, reduceMotion: reduceMotion)
+                } else {
+                    hidden.append(key)
+                }
+            } else if isVisible {
+                fresh.append((key, branch))
+            }
+        }
+        if kept != branchLayers.count {
+            // Some layers belong to branches the scene no longer has.
+            let current = Set(scene.branches.map { BranchKey(parentID: $0.parentID, childID: $0.childID) })
+            hidden += branchLayers.keys.filter { !current.contains($0) }
+        }
+        for key in hidden {
+            if let layer = branchLayers.removeValue(forKey: key) { recycleBranchLayer(layer) }
+        }
+        fresh.sort { ($0.key.parentID, $0.key.childID) < ($1.key.parentID, $1.key.childID) }
+        for (key, branch) in fresh {
+            let layer = dequeueBranchLayer(key: key)
+            branchLayers[key] = layer
+            content.addSublayer(layer)
+            layer.zPosition = 0
+            configureBranchLayer(layer, branch: branch, camera: camera, reduceMotion: reduceMotion)
+        }
+    }
+
     func configureBranchLayer(
         _ layer: BranchVisualLayer, branch: SceneBranch, camera: Camera, reduceMotion: Bool
     ) {
@@ -82,7 +124,11 @@ extension CanvasLayerTree {
             // 16-sample taper) — §11.4's requirement for path
             // animation.
             let morph = RelayoutAnimator.relayoutSpring(
-                keyPath: "path", from: Self.branchPath(old), to: newPath)
+                keyPath: "path",
+                // Interrupted mid-morph: continue from what is on screen.
+                from: layer.animation(forKey: "relayout-path") == nil
+                    ? Self.branchPath(old) : layer.presentation()?.path ?? Self.branchPath(old),
+                to: newPath)
             layer.add(morph, forKey: "relayout-path")
         }
         layer.path = newPath

@@ -53,38 +53,38 @@ public enum TaskProgress {
         // (a task with no task descendants contributes 1 to the count).
         struct Frame {
             let id: String
-            var childIndex: Int
-            var aggregate: TaskRatio
-            var hasTaskDescendant: Bool
+            // Read once: coming back for each child must not look the
+            // node up again (§11.8 — this runs on every keystroke).
+            let task: NodeTask?
+            let children: [String]
+            var childIndex = 0
+            var aggregate = TaskRatio(completed: 0, total: 0)
+            var hasTaskDescendant = false
+
+            init(_ node: Node) {
+                id = node.id
+                task = node.task
+                children = node.children
+            }
         }
 
+        var stack: [Frame] = []
         for rootID in model.roots {
-            var stack: [Frame] = []
-            if model.nodes[rootID] != nil {
-                stack.append(
-                    Frame(
-                        id: rootID, childIndex: 0, aggregate: TaskRatio(completed: 0, total: 0),
-                        hasTaskDescendant: false))
-            }
-            while var frame = stack.popLast() {
-                let node = model.nodes[frame.id]
-                let children = node?.children ?? []
-                if frame.childIndex < children.count {
-                    let childID = children[frame.childIndex]
-                    frame.childIndex += 1
-                    stack.append(frame)
-                    if model.nodes[childID] != nil {
-                        stack.append(
-                            Frame(
-                                id: childID, childIndex: 0,
-                                aggregate: TaskRatio(completed: 0, total: 0), hasTaskDescendant: false))
+            guard let root = model.nodes[rootID] else { continue }
+            stack.append(Frame(root))
+            while let top = stack.indices.last {
+                let next = stack[top].childIndex
+                if next < stack[top].children.count {
+                    stack[top].childIndex += 1
+                    if let child = model.nodes[stack[top].children[next]] {
+                        stack.append(Frame(child))
                     }
                     continue
                 }
-
+                var frame = stack.removeLast()
                 // The node's own contribution: a leaf task counts one
                 // bucket, done or open.
-                if let task = node?.task, !frame.hasTaskDescendant {
+                if let task = frame.task, !frame.hasTaskDescendant {
                     frame.aggregate = TaskRatio(
                         completed: frame.aggregate.completed + (task.done ? 1 : 0),
                         total: frame.aggregate.total + 1)
@@ -96,15 +96,13 @@ public enum TaskProgress {
                 }
 
                 // Fold into the parent.
-                if !stack.isEmpty {
-                    let isTask = node?.task != nil
-                    if isTask || frame.aggregate.total > 0 {
-                        stack[stack.count - 1].hasTaskDescendant = true
-                    }
-                    stack[stack.count - 1].aggregate = TaskRatio(
-                        completed: stack[stack.count - 1].aggregate.completed + frame.aggregate.completed,
-                        total: stack[stack.count - 1].aggregate.total + frame.aggregate.total)
+                guard let parent = stack.indices.last else { continue }
+                if frame.task != nil || frame.aggregate.total > 0 {
+                    stack[parent].hasTaskDescendant = true
                 }
+                stack[parent].aggregate = TaskRatio(
+                    completed: stack[parent].aggregate.completed + frame.aggregate.completed,
+                    total: stack[parent].aggregate.total + frame.aggregate.total)
             }
         }
         return ratios

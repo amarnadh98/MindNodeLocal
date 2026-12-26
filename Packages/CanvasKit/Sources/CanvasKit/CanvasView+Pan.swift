@@ -15,6 +15,8 @@ final class SpacePanState {
     /// A mouse-down happened while armed — the release is a pan, never
     /// the replace-edit tap (ADR-0033's tap-vs-hold rule).
     var sawMouseDown = false
+    /// Ends pan mode when the window loses the keyboard while armed.
+    var resignObserver: (any NSObjectProtocol)?
 }
 
 /// Space-drag panning (SPEC §6.2, F-CAN-1, ADR-0033). Space held =
@@ -38,7 +40,11 @@ extension CanvasView {
     /// Space means something else here and the event must fall through
     /// to `keyDown`'s normal handling.
     func handleSpacePanKeyDown(_ event: NSEvent) -> Bool {
-        guard isPlainSpace(event) else { return false }
+        guard isPlainSpace(event) else {
+            // Another key: that Space was typed, or its release got lost.
+            if spacePan.armed, !spacePan.dragging { endSpacePan() }
+            return false
+        }
         // A live node drag owns the key first (F-REL-1): Space while
         // dragging means "drop as a connection", exactly as before.
         if case .active = drag {
@@ -55,6 +61,7 @@ extension CanvasView {
             !isEditing, !connectionLabelEditor.isEditing
         else { return false }
         spacePan.armed = true
+        watchForLostKeyUp()
         // The Node Well buttons hide while pan mode owns the canvas
         // (CanvasView+Hover.swift).
         updateAddHandles()
@@ -155,22 +162,41 @@ extension CanvasView {
     public override func resetCursorRects() {
         if spacePan.armed || spacePan.dragging {
             addCursorRect(bounds, cursor: spacePan.dragging ? .closedHand : .openHand)
+        } else if board.tool != .select {
+            addCursorRect(bounds, cursor: board.cursor)
         } else {
             super.resetCursorRects()
         }
     }
 
+    /// ⌘Tab while holding Space: the release goes to another app.
+    private func watchForLostKeyUp() {
+        guard spacePan.resignObserver == nil, let window else { return }
+        spacePan.resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endSpacePan() }
+        }
+    }
+
+    func endSpacePan() {
+        if let observer = spacePan.resignObserver {
+            NotificationCenter.default.removeObserver(observer)
+            spacePan.resignObserver = nil
+        }
+        guard spacePan.armed || spacePan.dragging else { return }
+        spacePan.armed = false
+        spacePan.dragging = false
+        spacePan.sawMouseDown = false
+        window?.invalidateCursorRects(for: self)
+        // The pan gates lifted: re-resolve the Node Well buttons.
+        updateAddHandles()
+    }
+
     public override func resignFirstResponder() -> Bool {
         // Focus left the canvas mid-hold (Quick Open, Find, another
         // pane): the keyUp never arrives, so pan mode must not stick.
-        if spacePan.armed || spacePan.dragging {
-            spacePan.armed = false
-            spacePan.dragging = false
-            spacePan.sawMouseDown = false
-            window?.invalidateCursorRects(for: self)
-            // The pan gates lifted: re-resolve the Node Well buttons.
-            updateAddHandles()
-        }
+        endSpacePan()
         return super.resignFirstResponder()
     }
 }

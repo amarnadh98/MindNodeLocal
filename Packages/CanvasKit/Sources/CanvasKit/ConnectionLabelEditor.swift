@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import MapCore
 import MapRender
 
 /// The inline connection-label editor (F-REL-1): one plain `NSTextView`
@@ -21,33 +22,51 @@ public final class ConnectionLabelEditor {
 
     public var isEditing: Bool { connectionID != nil }
 
-    /// Opens the editor on `connectionID`'s label inside `frame` (view
-    /// space), styled like the node editor's overlay.
+    /// The label being replaced; the box never gets narrower than it, so
+    /// it stays covered.
+    private var original = ""
+
+    /// Opens the editor on `connectionID`'s label, styled like the node
+    /// editor's overlay.
     public func begin(
-        connectionID: String, text: String, in frame: CGRect,
+        connectionID: String, text: String,
         onCommit: @escaping (String, String) -> Void
     ) {
         guard let canvas else { return }
         commit()
         self.connectionID = connectionID
         self.onCommit = onCommit
+        original = text
 
         let font = Self.nsFont(for: RelationRenderer.connectionLabelFont)
-        let view = LabelTextView(frame: frame)
+        let view = LabelTextView(frame: .zero)
         view.editor = self
-        view.font = font
-        view.textColor = .controlTextColor
+        // The drawn label's own line height, so its text does not move.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.25
+        paragraph.alignment = .center
+        view.defaultParagraphStyle = paragraph
+        view.typingAttributes = [
+            .font: font, .foregroundColor: NSColor.controlTextColor, .paragraphStyle: paragraph,
+        ]
         view.backgroundColor = .textBackgroundColor
         view.drawsBackground = true
+        view.insertionPointColor = .controlAccentColor
         view.isRichText = false
         view.isVerticallyResizable = false
         view.isHorizontallyResizable = false
-        view.textContainerInset = NSSize(width: 3, height: 2)
-        view.string = text
-        view.sizeToFit()
-        view.frame = frame.union(view.frame.insetBy(dx: -3, dy: -2))
+        view.textContainerInset = Self.padding
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = false
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 4
+        view.layer?.borderWidth = 1.5
+        view.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        view.textStorage?.setAttributedString(
+            NSAttributedString(string: text, attributes: view.typingAttributes))
         canvas.addSubview(view)
         textView = view
+        syncPosition()
         canvas.window?.makeFirstResponder(view)
         view.selectAll(nil)
     }
@@ -69,10 +88,31 @@ public final class ConnectionLabelEditor {
         }
     }
 
-    /// Positions the overlay at the current label rect (camera moves).
+    static let padding = NSSize(width: 8, height: 4)
+
+    /// Centers the box on the label's place, at the camera's zoom: called
+    /// as the camera moves, the map changes and the text grows.
     func syncPosition() {
-        guard let textView else { return }
-        _ = textView
+        guard let textView, let canvas,
+            let connection = canvas.scene?.connections.first(where: { $0.id == connectionID })
+        else { return }
+        func size(of text: String) -> CGSize {
+            SceneRenderer.sharedMeasurer.nodeTitleSize(
+                NodeTitle(text: text.isEmpty ? " " : text), font: RelationRenderer.connectionLabelFont, maxWidth: 400)
+        }
+        let draft = size(of: textView.string)
+        let old = size(of: original)
+        // Room for the caret after the last letter, and for a first word.
+        let text = CGSize(width: max(draft.width, old.width, 48) + 2, height: max(draft.height, old.height))
+        let box = CGSize(width: text.width + 2 * Self.padding.width, height: text.height + 2 * Self.padding.height)
+        let camera = canvas.camera
+        let center = camera.screenPoint(for: connection.labelPosition)
+        textView.frame = CGRect(
+            x: center.x - box.width * camera.scale / 2, y: center.y - box.height * camera.scale / 2,
+            width: box.width * camera.scale, height: box.height * camera.scale)
+        textView.setBoundsSize(box)
+        textView.textContainer?.size = CGSize(width: text.width, height: .greatestFiniteMagnitude)
+        textView.needsDisplay = true
     }
 
     static func nsFont(for font: FontSpec) -> NSFont {
@@ -103,6 +143,11 @@ private final class LabelTextView: NSTextView, CanvasInternalDragSource {
         default:
             super.keyDown(with: event)
         }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        editor?.syncPosition()
     }
 
     override func resignFirstResponder() -> Bool {
