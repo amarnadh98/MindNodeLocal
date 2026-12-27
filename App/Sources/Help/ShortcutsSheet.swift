@@ -71,6 +71,8 @@ enum ShortcutsSheet {
         Entry(section: "Drawing", action: "Database / cloud / queue", shortcut: "B / C / Q"),
         Entry(section: "Drawing", action: "Keep the tool after drawing", shortcut: "hold ⇧ with its letter"),
         Entry(section: "Drawing", action: "Write in the selected shape", shortcut: "⏎"),
+        Entry(section: "Drawing", action: "Add a linked shape", shortcut: "⌘ + arrows"),
+        Entry(section: "Drawing", action: "Go to the next shape", shortcut: "⌥ + arrows"),
         Entry(section: "Drawing", action: "Square, circle or straight line", shortcut: "hold ⇧"),
         Entry(section: "Presenting", action: "Next build or slide", shortcut: "→ / Space / ⏎"),
         Entry(section: "Presenting", action: "Back", shortcut: "←"),

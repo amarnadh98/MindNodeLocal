@@ -47,11 +47,7 @@ extension DrawingBoard {
             if let dot = connectors.first(where: { near(canvas.camera.screenPoint(for: $0.at), view, 10) }),
                 let from = selected.first
             {
-                var arrow = DrawElement(kind: .arrow, style: style)
-                arrow.style.endHead = .arrow
-                arrow.style.fill = nil
-                arrow.start = DrawBinding(target: from.id)
-                gesture = .connect(from: from, side: dot.side, start: point, arrow: arrow)
+                gesture = .connect(from: from, side: dot.side, start: point, arrow: linkArrow(from: from))
                 return true
             }
             guard canvas.addHandle(at: view) == nil else { return false }
@@ -275,7 +271,13 @@ extension DrawingBoard {
         guard !selection.isEmpty else { return false }
         switch event.keyCode {
         case 36, 76, 51, 117: return modifiers.isEmpty
-        case 123...126: return modifiers.isEmpty || modifiers == .shift
+        case 123...126:
+            switch modifiers {
+            case [], .shift: return true
+            case .command: return canAddLinked
+            case .option: return selection.count == 1
+            default: return false
+            }
         default: return false
         }
     }
@@ -289,6 +291,9 @@ extension DrawingBoard {
             case 36, 76:
                 if let only = labelled { editText(of: only.id) }
             case 51, 117: deleteSelection()
+            case let code where !event.modifierFlags.isDisjoint(with: [.command, .option]):
+                guard let side = Side(keyCode: code) else { break }
+                if event.modifierFlags.contains(.command) { addLinked(side) } else { step(to: side) }
             default:
                 let step: Double = event.modifierFlags.contains(.shift) ? 10 : 1
                 let steps: [UInt16: (Double, Double)] = [
@@ -542,7 +547,7 @@ extension DrawingBoard {
 
     /// A click on a connector dot: the same shape again, linked and ready
     /// to be typed into, in the first free spot on that side.
-    private func addLinkedShape(from: DrawElement, side: CGPoint, arrow: DrawElement) {
+    func addLinkedShape(from: DrawElement, side: CGPoint, arrow: DrawElement) {
         let reach: CGFloat = 90
         let step = CGPoint(
             x: side.x * (from.frame.width + reach), y: side.y * (from.frame.height + reach))

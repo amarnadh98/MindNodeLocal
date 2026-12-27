@@ -77,6 +77,9 @@ extension DocumentWindowController {
 
     /// The tag is the turn in degrees, clockwise.
     @objc func rotateDrawingsAction(_ sender: NSMenuItem) { board.rotate(by: Double(sender.tag) * .pi / 180) }
+    @objc func addLinkedShapeAction(_ sender: NSMenuItem) {
+        if let side = DrawingBoard.Side(rawValue: sender.tag) { board.addLinked(side) }
+    }
     @objc func straightenDrawingsAction(_ sender: Any?) { board.straighten() }
 
     @objc func groupDrawingsAction(_ sender: Any?) { board.group() }
@@ -109,6 +112,8 @@ extension DocumentWindowController {
             return canDraw && board.labelled != nil
         case #selector(arrangeDrawingAction(_:)), #selector(lockDrawingsAction(_:)), #selector(saveShapeAction(_:)):
             return canDraw && count > 0
+        case #selector(addLinkedShapeAction(_:)):
+            return canDraw && !canvas.isEditing && board.canAddLinked
         case #selector(rotateDrawingsAction(_:)):
             return canDraw && board.canRotate
         case #selector(straightenDrawingsAction(_:)):

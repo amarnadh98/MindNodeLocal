@@ -24,6 +24,7 @@ extension AppDelegate {
                 item("Save to My Shapes", #selector(DocumentWindowController.saveShapeAction(_:)), ""),
                 .separator(),
                 item("Edit Text", #selector(DocumentWindowController.editDrawingTextAction(_:)), ""),
+                linkedShapeMenuItem(),
                 changeShapeMenuItem(),
                 rotateMenuItem(),
                 arrangeMenuItem(),
@@ -51,6 +52,20 @@ extension AppDelegate {
                 .separator(),
                 item("Mermaid from Clipboard", #selector(DocumentWindowController.insertMermaidAction(_:)), ""),
             ])
+    }
+
+    private func linkedShapeMenuItem() -> NSMenuItem {
+        menu(
+            "Add Linked Shape",
+            zip(DrawingBoard.Side.allCases, [("Right", "⌘→"), ("Below", "⌘↓"), ("Left", "⌘←"), ("Above", "⌘↑")]).map {
+                side, words in
+                let entry = item(
+                    words.0, #selector(DocumentWindowController.addLinkedShapeAction(_:)), "", tag: side.rawValue)
+                // The canvas takes these itself: with a node selected they
+                // reorder it, and in text they move the caret.
+                entry.badge = NSMenuItemBadge(string: words.1)
+                return entry
+            })
     }
 
     private func changeShapeMenuItem() -> NSMenuItem {

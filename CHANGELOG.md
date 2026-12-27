@@ -13,6 +13,7 @@
 - **Copy Style and Paste Style** (⌥⌘C / ⌥⌘V) for nodes and drawings.
 - **Starter diagrams**: web app, microservices, event pipeline, flowchart and sequence, on a blank page and in Draw ▸ Insert Diagram.
 - **Rotation** for shapes, text and pictures: drag the round handle, or use Draw ▸ Rotate.
+- **Build a diagram from the keyboard.** ⌘ + an arrow key adds a linked shape on that side, ready to type into; ⌥ + an arrow key moves to the next shape.
 - **Mermaid diagrams paste as drawings.** Copy a flowchart, sequence, database, class or state diagram from a README or an AI answer and press ⌘V: it arrives laid out, hand-drawn and editable (also Draw ▸ Insert Diagram ▸ Mermaid from Clipboard).
 - **My Shapes**: keep drawings for reuse in any document, and import Excalidraw library files.
 - Opening a file replaces an untouched blank map instead of leaving its window behind.

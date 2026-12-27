@@ -465,6 +465,7 @@ Decisions: ADR-0049. A document holds a mind map, a diagram, or both on one canv
 | F-DRW-14 | Rotate shapes, text and pictures with a round handle (⇧ = 15° steps, holds at right angles), Draw ▸ Rotate or the style panel; a selection turns together; frames stay upright | P0 |
 | F-DRW-15 | My Shapes: save a selection for reuse in any document (`Application Support/Arbor/Shapes`), import `.excalidrawlib` files | P1 |
 | F-DRW-16 | Mermaid flowcharts, sequence, class, state and entity-relationship diagrams paste as editable drawings (also Draw ▸ Insert Diagram ▸ Mermaid from Clipboard); other text still pastes as text (ADR-0052) | P1 |
+| F-DRW-17 | With one shape selected, ⌘ + an arrow key adds a linked shape on that side, ready to type into (also the dots around it and Draw ▸ Add Linked Shape); ⌥ + an arrow key selects the nearest shape that way | P0 |
 
 Single-letter tool keys work while no node is selected; every tool and arrangement is also in the **Draw** menu.
 

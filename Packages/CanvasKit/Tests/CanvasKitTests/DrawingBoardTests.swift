@@ -233,6 +233,45 @@ struct DrawingBoardTests {
         #expect(harness.commands.count == 1)
     }
 
+    @Test func aDiagramGrowsAndIsWalkedFromTheKeyboard() throws {
+        let harness = pair()
+        let board = harness.board
+        func arrow(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: harness.window.windowNumber, context: nil, characters: "",
+                    charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+            return harness.view.performKeyEquivalent(with: event)
+        }
+        harness.window.makeFirstResponder(harness.view)
+        // Nothing selected: the keys stay with the menus.
+        board.select([])
+        #expect(try !arrow(125, .command))
+
+        board.select(["a"])
+        #expect(try arrow(125, .command))
+        let below = try #require(harness.elements.dropLast().last)
+        #expect(harness.elements.count == 4 && below.frame.minY > 200)
+        #expect(harness.elements.last?.start?.target == "a" && harness.elements.last?.end?.target == below.id)
+        #expect(board.isEditingText && harness.commands.count == 1)
+        harness.window.makeFirstResponder(harness.view)
+        #expect(!board.isEditingText && board.selection == [below.id])
+
+        #expect(try arrow(126, .option))
+        #expect(board.selection == ["a"])
+        #expect(try arrow(124, .option))
+        #expect(board.selection == ["b"])
+        // Nothing further that way: stay, and change nothing.
+        #expect(try arrow(124, .option))
+        #expect(board.selection == ["b"] && harness.commands.count == 1)
+
+        // Several shapes have no one side to grow from.
+        board.select(["a", "b"])
+        #expect(!board.canAddLinked)
+        #expect(try !arrow(125, .command))
+    }
+
     @Test func theEraserRemovesWhatItSweepsInOneStep() {
         let harness = pair()
         harness.key("e")
