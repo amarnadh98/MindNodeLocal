@@ -78,6 +78,7 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
             // Only the words (and the room they need) changed here.
             all[index].text = updated.text
             all[index].style = updated.style
+            all[index].x = updated.x
             all[index].y = updated.y
             all[index].width = updated.width
             all[index].height = updated.height

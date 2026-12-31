@@ -16,6 +16,7 @@
 - **Build a diagram from the keyboard.** ⌘ + an arrow key adds a linked shape on that side, ready to type into; ⌥ + an arrow key moves to the next shape.
 - Saving, closing or quitting while you are still typing into a node, a shape or an arrow label keeps those words.
 - A shape grows while you type a long label into it, instead of letting the words run over its outline until you finish. The words break into the same lines while typed as afterwards, at every zoom.
+- A shape widens for a long word instead of splitting it in two, and makes room when its words get a bigger size or another font. It cannot be dragged smaller than its words.
 - **Mermaid diagrams paste as drawings.** Copy a flowchart, sequence, database, class or state diagram from a README or an AI answer and press ⌘V: it arrives laid out, hand-drawn and editable (also Draw ▸ Insert Diagram ▸ Mermaid from Clipboard).
 - **My Shapes**: keep drawings for reuse in any document, and import Excalidraw library files.
 - Opening a file replaces an untouched blank map instead of leaving its window behind.

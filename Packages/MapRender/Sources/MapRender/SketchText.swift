@@ -74,7 +74,7 @@ public enum SketchText {
         if let known = labelSizes.object(forKey: key) {
             size = known.sizeValue
         } else {
-            size = Self.size(text, style: style, width: max(220, style.fontSize * 9))
+            size = Self.size(text, style: style, width: widest(style))
             labelSizes.setObject(NSValue(size: size), forKey: key)
         }
         return CGRect(
@@ -85,8 +85,39 @@ public enum SketchText {
     // NSCache does its own locking.
     nonisolated(unsafe) private static let labelSizes = NSCache<NSString, NSValue>()
 
+    /// How wide words may make their own box.
+    private static func widest(_ style: DrawStyle) -> CGFloat { max(220, style.fontSize * 9) }
+
+    /// The width the longest unbreakable piece of `text` takes.
+    static func longestWord(_ text: String, style: DrawStyle) -> CGFloat {
+        let string = text as NSString
+        let tokens = CFStringTokenizerCreate(
+            nil, string, CFRange(location: 0, length: string.length), kCFStringTokenizerUnitLineBreak, nil)
+        var longest: CGFloat = 0
+        while CFStringTokenizerAdvanceToNextToken(tokens) != [] {
+            let range = CFStringTokenizerGetCurrentTokenRange(tokens)
+            let word = string.substring(with: NSRange(location: range.location, length: range.length))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !word.isEmpty { longest = max(longest, size(word, style: style).width) }
+        }
+        return longest
+    }
+
+    /// The least length between `short` and `long` that is enough.
+    private static func least(
+        _ short: Double, _ long: Double, _ isEnough: (Double) -> Bool
+    ) -> Double {
+        var (short, long) = (short, long)
+        while long - short > 0.1 {
+            let middle = (short + long) / 2
+            if isEnough(middle) { long = middle } else { short = middle }
+        }
+        return long.rounded(.up)
+    }
+
     /// Gives changed words the room they need: bare text takes the size of
-    /// its words, a shape grows taller when they no longer fit.
+    /// its words; a shape grows wider so that no word is split (up to a
+    /// limit), then taller until all of them fit.
     public static func fit(_ element: inout DrawElement) {
         if element.kind == .text {
             let size = size(element.text ?? "", style: element.style)
@@ -97,22 +128,27 @@ public enum SketchText {
         guard element.kind.isShape, element.kind != .frame, element.kind != .image,
             let text = element.text
         else { return }
-        let area = SketchShape.textRect(element.kind, in: element.frame)
+        var area = SketchShape.textRect(element.kind, in: element.frame)
+        let word = min(longestWord(text, style: element.style), widest(element.style)) - slack * 2
+        if word > area.width, area.width > 0 {
+            let width = least(element.width, element.width * Double(word / area.width) + 1) { width in
+                var frame = element.frame
+                frame.size.width = width
+                return SketchShape.textRect(element.kind, in: frame).width >= word
+            }
+            element.x -= (width - element.width) / 2
+            element.width = width
+            area = SketchShape.textRect(element.kind, in: element.frame)
+        }
         let needed = size(text, style: element.style, width: area.width + slack * 2).height
         guard needed > area.height, area.height > 0 else { return }
         // In proportion is always enough, but the margin around the words
         // need not grow with them: look for the least height that does.
-        func holdsWords(_ height: Double) -> Bool {
+        let height = least(element.height, element.height * Double(needed / area.height)) { height in
             var frame = element.frame
             frame.size.height = height
             return SketchShape.textRect(element.kind, in: frame).height >= needed
         }
-        var (short, height) = (element.height, element.height * Double(needed / area.height))
-        while height - short > 0.1 {
-            let middle = (short + height) / 2
-            if holdsWords(middle) { height = middle } else { short = middle }
-        }
-        height = height.rounded(.up)
         element.y -= (height - element.height) / 2
         element.height = height
     }

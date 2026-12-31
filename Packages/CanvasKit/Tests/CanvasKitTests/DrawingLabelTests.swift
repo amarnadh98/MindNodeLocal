@@ -139,6 +139,87 @@ struct DrawingLabelTests {
         }
     }
 
+    /// A word is never cut in two: the shape widens about its middle, in
+    /// the typing preview and once done, but not without end.
+    @Test(arguments: [DrawElement.Kind.rectangle, .ellipse, .diamond, .cylinder, .cloud, .hexagon])
+    func aShapeWidensForItsLongestWord(kind: DrawElement.Kind) throws {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        model.drawings = [DrawElement(id: "a", kind: kind, x: 300, y: 200, width: 100, height: 60)]
+        let harness = BoardHarness(model)
+        harness.view.camera = Camera(origin: .zero, scale: 1)
+        let board = harness.board
+        board.editText(of: "a")
+        let editor = try #require(harness.view.subviews.compactMap { $0 as? DrawingTextView }.first)
+        editor.insertText("authentication service", replacementRange: NSRange(location: 0, length: 0))
+        let grown = try #require(board.placedDrawing("a")).frame
+        #expect(grown.width > 130 && abs(grown.midX - 350) < 0.01 && abs(grown.midY - 230) < 0.01)
+        board.commitText()
+        let placed = try #require(board.placedDrawing("a"))
+        #expect(placed.frame == grown && harness.elements[0].frame == grown)
+        let drawn = SketchText.lines(placed, color: CGColor(gray: 0, alpha: 1)).map(\.text)
+        #expect(drawn.first?.trimmingCharacters(in: .whitespaces) == "authentication")
+
+        board.editText(of: "a")
+        write(String(repeating: "x", count: 200), in: harness)
+        #expect(harness.elements[0].width < 400, "an endless word still wraps")
+    }
+
+    /// Bigger words get room as well; any other change leaves the size be.
+    @Test func biggerWordsMakeRoomAndColorsDoNot() throws {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        model.drawings = [
+            DrawElement(
+                id: "a", kind: .rectangle, x: 100, y: 200, width: 120, height: 30,
+                text: "Accepts orders and payments")
+        ]
+        let harness = BoardHarness(model)
+        harness.board.select(["a"])
+        let before = harness.elements[0].frame
+        harness.board.restyle { $0.stroke = "red" }
+        #expect(harness.elements[0].frame == before)
+        harness.commands = []
+        harness.board.restyle { $0.fontSize = 36 }
+        let after = harness.elements[0]
+        #expect(after.height > 60 && abs(after.frame.midY - before.midY) < 0.01)
+        #expect(SketchText.box(for: after).height <= SketchShape.textRect(.rectangle, in: after.frame).height + 1)
+        #expect(harness.commands.count == 1, "one undo step")
+    }
+
+    /// A shape dragged smaller than its words stops at them, and the side
+    /// that is not dragged stays where it is.
+    @Test(arguments: [(-1, -1), (1, 1), (1, -1), (-1, 1)])
+    func aShapeStopsAtItsWordsWhenResized(corner: (x: Int, y: Int)) throws {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        model.drawings = [
+            DrawElement(
+                id: "a", kind: .rectangle, x: 300, y: 200, width: 300, height: 200, text: "Authentication service")
+        ]
+        let harness = BoardHarness(model)
+        harness.view.camera = Camera(origin: .zero, scale: 1)
+        harness.board.select(["a"])
+        let box = harness.elements[0].frame
+        let grip = try #require(
+            DrawingGeometry.handles(for: harness.board.placed).first {
+                $0.handle == .box(x: corner.x, y: corner.y)
+            })
+        let fixed = CGPoint(x: corner.x > 0 ? box.minX : box.maxX, y: corner.y > 0 ? box.minY : box.maxY)
+        harness.commands = []
+        drag(
+            harness, grip.at,
+            by: CGPoint(
+                x: fixed.x + CGFloat(corner.x) * 30 - grip.at.x, y: fixed.y + CGFloat(corner.y) * 12 - grip.at.y),
+            .command)
+        let after = harness.elements[0]
+        #expect(abs((corner.x > 0 ? after.frame.minX : after.frame.maxX) - fixed.x) < 0.01)
+        #expect(abs((corner.y > 0 ? after.frame.minY : after.frame.maxY) - fixed.y) < 0.01)
+        #expect(after.width < 200 && after.height < 100, "it did get smaller")
+        let area = SketchShape.textRect(.rectangle, in: after.frame)
+        #expect(area.insetBy(dx: -1, dy: -1).contains(SketchText.box(for: after)))
+        let words = SketchText.lines(try #require(harness.board.placed.first), color: CGColor(gray: 0, alpha: 1))
+        #expect(words.map { $0.text.trimmingCharacters(in: .whitespaces) } == ["Authentication", "service"])
+        #expect(harness.commands.count == 1)
+    }
+
     /// A box that grew for its words passes on its width, not that height;
     /// one made tall by hand is copied as it is.
     @Test func aLinkedShapeIsNotAsTallAsItsSourcesWords() throws {

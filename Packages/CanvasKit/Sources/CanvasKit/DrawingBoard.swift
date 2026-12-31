@@ -168,9 +168,13 @@ public final class DrawingBoard: NSObject {
         if !style.hasStroke { style.stroke = "ink" }
         textEditor.restyle(change)
         edit("Change Style") { element in
+            let old = element.style
             change(&element.style)
             element.staySeen()
-            if element.kind == .text { SketchText.fit(&element) }
+            // Only bigger words need room; a new color must not move anything.
+            if element.kind == .text || old.font != element.style.font || old.fontSize != element.style.fontSize {
+                SketchText.fit(&element)
+            }
         }
         onChange?()
     }
@@ -458,13 +462,13 @@ extension DrawingBoard {
     /// is stored until they are committed.
     func preview(_ typed: DrawElement) {
         guard gesture == nil, let shown = current.first(where: { $0.id == typed.id }),
-            shown.y != typed.y || shown.height != typed.height
+            shown.frame != typed.frame
         else { return }
         working = elements.map { element in
             guard element.id == typed.id else { return element }
             var new = element
-            new.y = typed.y
-            new.height = typed.height
+            (new.x, new.y) = (typed.x, typed.y)
+            (new.width, new.height) = (typed.width, typed.height)
             return new
         }
         refresh()

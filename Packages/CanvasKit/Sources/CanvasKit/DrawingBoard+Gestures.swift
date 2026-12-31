@@ -494,7 +494,21 @@ extension DrawingBoard {
             copy.remap(
                 fromX: box.minX, fromY: box.minY, fromWidth: box.width, fromHeight: box.height,
                 toX: target.minX, toY: target.minY, toWidth: target.width, toHeight: target.height)
-            if copy.kind == .text { SketchText.fit(&copy) }
+            if copy.kind == .text {
+                SketchText.fit(&copy)
+            } else if ids.count == 1 {
+                // No smaller than its words; the side not dragged stays put.
+                let wanted = copy.frame
+                SketchText.fit(&copy)
+                if x != 0, !centered {
+                    let fixed = x > 0 ? box.minX : box.maxX
+                    copy.x = wanted.midX >= fixed ? fixed : fixed - copy.width
+                }
+                if y != 0, !centered {
+                    let fixed = y > 0 ? box.minY : box.maxY
+                    copy.y = wanted.midY >= fixed ? fixed : fixed - copy.height
+                }
+            }
             // The new box was found upright, turned about the old middle.
             if let turn, copy.angle != nil {
                 let middle = CGPoint(x: copy.frame.midX, y: copy.frame.midY).applying(turn)
