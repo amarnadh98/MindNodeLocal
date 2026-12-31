@@ -171,7 +171,7 @@ enum SVGMediaElement {
     }
 
     /// PNG bytes as a `data:` URI, or nil when the encode fails.
-    private static func pngDataURI(_ image: CGImage) -> String? {
+    static func pngDataURI(_ image: CGImage) -> String? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { return nil }

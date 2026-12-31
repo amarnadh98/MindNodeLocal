@@ -93,6 +93,21 @@ final class ThemeMenuController: NSObject, NSMenuDelegate {
             menu.addItem(entry)
         }
         menu.addItem(.separator())
+        // ADR-0050: one look for every node in this map.
+        let header = NSMenuItem.sectionHeader(title: "Nodes")
+        header.isEnabled = false
+        menu.addItem(header)
+        for (index, choice) in DocumentWindowController.nodeLookChoices.enumerated() {
+            let entry = NSMenuItem(
+                title: choice.title,
+                action: #selector(DocumentWindowController.setNodeLookAction(_:)),
+                keyEquivalent: "")
+            entry.tag = index
+            entry.state = hasDocument && choice.look == frontController?.nodeLook ? .on : .off
+            entry.isEnabled = hasDocument
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
         // F-STY-5: the theme editor sheet (⇧⌘E — the item that used to
         // sit at the Format top level, moved into the Theme submenu so
         // every theme door is one place).

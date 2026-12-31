@@ -56,6 +56,38 @@ struct LibraryTests {
         #expect(coordinator.windowController === controller)
     }
 
+    @Test func draftsOfUnsavedMapsAreNotListed() async throws {
+        let (coordinator, cleanup) = try makeCoordinator()
+        defer { cleanup() }
+        let database = await coordinator.service.database
+        let map = try fixturePackage(title: "Real", node: "a")
+        let folder = map.deletingLastPathComponent()
+            .appendingPathComponent("drafts-\(UUID().uuidString)/Autosave Information", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let draft = folder.appendingPathComponent("Unsaved Arbor Document.arbor")
+        try FileManager.default.moveItem(at: try fixturePackage(title: "Draft", node: "b"), to: draft)
+        try await database.indexPackage(at: map)
+        try await database.indexPackage(at: draft)
+        await LibraryCoordinator.dropDrafts(from: database)
+        #expect(try await database.allEntries().map(\.title) == ["Real"])
+        #expect(FileManager.default.fileExists(atPath: draft.path))
+
+        // Keeping a draft is not a save.
+        final class Saves: @unchecked Sendable { var urls = [URL?]() }
+        let saves = Saves()
+        let document = MapDocument()
+        let observer = NotificationCenter.default.addObserver(
+            forName: MapDocument.didSaveNotification, object: document, queue: nil
+        ) { saves.urls.append($0.userInfo?[MapDocument.savedFileURLKey] as? URL) }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let type = AppIdentity.documentUTI
+        try document.writeSafely(
+            to: folder.appendingPathComponent("new.arbor"), ofType: type, for: .autosaveElsewhereOperation)
+        #expect(saves.urls.isEmpty)
+        try document.writeSafely(to: folder.appendingPathComponent("saved.arbor"), ofType: type, for: .saveAsOperation)
+        #expect(saves.urls.count == 1)
+    }
+
     @Test func newFromTemplateCreatesUntitledDocumentWithTemplateNodes() throws {
         let (coordinator, cleanup) = try makeCoordinator()
         defer { cleanup() }

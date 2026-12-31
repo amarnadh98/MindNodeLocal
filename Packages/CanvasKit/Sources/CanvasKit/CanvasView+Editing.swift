@@ -7,8 +7,16 @@ import MapCore
 /// is the API the host drives: begin/commit, host callbacks and overlay
 /// sync.
 extension CanvasView {
+    /// The open text box follows a changed map.
+    func reconcileTextEditors() {
+        nodeTextEditor.reconcileWithScene()
+        connectionLabelEditor.syncPosition()
+    }
+
     /// True while a node's title is being edited inline.
     public var isEditing: Bool { nodeTextEditor.editingNodeID != nil }
+    /// A title is open and has words in it (a new map opens with an empty one).
+    public var isEditingWords: Bool { isEditing && nodeTextEditor.hasText }
 
     /// The node being edited, if any.
     public var editingNodeID: String? { nodeTextEditor.editingNodeID }
@@ -31,7 +39,10 @@ extension CanvasView {
     /// F-EDT-2). `placeholder` shows a hint while the text is empty — a
     /// hint, never committed text (F-CAN-3).
     public func beginEditing(nodeID: String, placeholder: String? = nil) {
+        if window == nil, nodeTextEditor.editsElsewhere?(nodeID) == true { return }
         nodeTextEditor.beginEditing(nodeID: nodeID, placeholder: placeholder)
+        // A node made at the edge of the window must not be typed blind.
+        revealEditingNode()
     }
 
     /// Enter edit mode replacing the text with `prefill` — the
@@ -46,15 +57,67 @@ extension CanvasView {
         nodeTextEditor.commit(next: next)
     }
 
+    /// Ends whatever is being typed on the canvas (a node, a connection's
+    /// label, a drawing's words) and keeps it.
+    public func commitTyping() {
+        if isEditing { commitEditing() }
+        connectionLabelEditor.commit()
+        board.commitText()
+    }
+
     /// Re-positions the overlay at the editing node's current screen rect
     /// (camera or scene changed under it).
     public func syncEditingOverlay() {
         nodeTextEditor.syncPosition()
+        connectionLabelEditor.syncPosition()
     }
 
     /// The editing session's live draft title, if any.
     public var editingDraftTitle: NodeTitle? {
         nodeTextEditor.currentTitle()
+    }
+
+    /// Brings the node being typed into view when any of it is outside
+    /// (it was just created there, or grew past the edge).
+    public func revealEditingNode() {
+        guard let id = editingNodeID, let frame = scene?.nodes[id]?.frame else { return }
+        reveal(frame)
+    }
+
+    /// Brings the selected nodes into view, if they are not there yet.
+    public func revealSelection() {
+        let frame = selection.reduce(CGRect.null) { box, id in
+            scene?.nodes[id].map { box.union($0.frame) } ?? box
+        }
+        if !frame.isNull { reveal(frame) }
+    }
+
+    /// Scrolls just far enough to show `frame` with some air around it,
+    /// clear of the tools floating along the top.
+    func reveal(_ frame: CGRect, margin: CGFloat = 56, duration: CFTimeInterval = CameraEasing.fitDuration) {
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let current = cameraDestination
+        let strip = min(topStrip, bounds.height / 2)
+        let below = Camera(
+            origin: CGPoint(x: current.origin.x, y: current.origin.y + strip / current.scale), scale: current.scale)
+        var target = SpatialNavigator.scrollIntoView(
+            camera: below, viewport: CGSize(width: bounds.width, height: bounds.height - strip),
+            frame: frame, margin: margin)
+        target.origin.y -= strip / current.scale
+        // Not under the minimap either: the shorter way out of its corner.
+        if let minimap = subviews.first(where: { $0 is MinimapView && !$0.isHidden })?.frame {
+            let corner = target.screenPoint(for: frame.origin)
+            let shown = CGRect(
+                x: corner.x, y: corner.y, width: frame.width * target.scale, height: frame.height * target.scale)
+            let gap: CGFloat = 32
+            if shown.insetBy(dx: -8, dy: -8).intersects(minimap) {
+                let left = shown.maxX + gap - minimap.minX
+                let up = shown.maxY + gap - minimap.minY
+                if left < up { target.origin.x += left / target.scale } else { target.origin.y += up / target.scale }
+            }
+        }
+        guard abs(target.origin.x - current.origin.x) + abs(target.origin.y - current.origin.y) > 0.01 else { return }
+        moveCamera(to: target, duration: duration)
     }
 
     // MARK: keyboard entry points (reached when the canvas itself is

@@ -195,6 +195,33 @@ struct SceneGeometryIncrementalTests {
             "\(comment): incremental scene differs from a full rebuild — \(firstDifference(incremental, full) ?? "?")")
     }
 
+    /// A branch that was its own tree, was edited while attached to
+    /// another, and comes off again shows everything it has now.
+    @Test func aTreeAttachedEditedAndDetachedKeepsItsNodes() throws {
+        let measurer = TextMeasurer()
+        var model = MapModel.emptyDocument(docID: "detach")
+        for (id, parent) in [("home", nil), ("x", nil), ("c", "x"), ("g", "c")] as [(String, String?)] {
+            model.nodes[id] = Node(id: id, parent: parent, title: NodeTitle(text: id))
+            if let parent { model.nodes[parent]?.children.append(id) } else { model.roots.append(id) }
+        }
+        let cache = SceneBuildCache(variant: .light)
+        _ = SceneGeometry.build(model: model, cache: cache, variant: .light, measurer: measurer)
+        let steps: [MapCommand] = [
+            .moveNode(id: "x", parent: "home", index: 0),
+            .addChild(parent: "g", index: nil, node: Node(id: "new", title: NodeTitle(text: "new"))),
+            .detach(id: "x"),
+        ]
+        for step in steps {
+            try step.apply(to: &model)
+            let dirty = try #require(SceneGeometry.dirtyIDs(for: step, in: model))
+            let scene = SceneGeometry.update(
+                model: model, cache: cache, variant: .light, measurer: measurer, dirty: dirty)
+            assertScenesEqual(
+                scene, SceneGeometry.build(model: model, variant: .light, measurer: measurer), step.displayName)
+        }
+        #expect(cache.roots["x"]?.state != nil)
+    }
+
     // MARK: the property
 
     @Test func updateEqualsFullRebuildAcrossRandomCommands() throws {

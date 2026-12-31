@@ -77,6 +77,28 @@ struct RelationGeometryTests {
         #expect(abs(handleToMidpoint - bow / 2) < 0.01)
     }
 
+    @Test func aShortLinesLabelStandsBesideIt() {
+        let size = CGSize(width: 60, height: 18)
+        func center(_ to: CGPoint, bow: CGFloat = 0, vertical: Bool = true) -> CGPoint {
+            RelationGeometry.labelCenter(
+                from: .zero, to: to, middle: CGPoint(x: to.x / 2 + bow, y: to.y / 2), size: size, vertical: vertical)
+        }
+        // Room to spare: over the line.
+        #expect(center(CGPoint(x: 0, y: 200)) == CGPoint(x: 0, y: 100))
+        // A short gap between stacked nodes: clear of the line, level with
+        // its middle, on the side it bows to.
+        for bow: CGFloat in [4, -4] {
+            let place = center(CGPoint(x: 0, y: 36), bow: bow)
+            #expect(place.y == 18 && abs(place.x) - 30 > 4 && (place.x > 0) == (bow > 0))
+        }
+        // Nodes of different widths: still level with the gap's middle.
+        #expect(center(CGPoint(x: 34, y: 36), bow: -4).y == 18)
+        // A long diagonal keeps its label, however narrow the gap.
+        #expect(center(CGPoint(x: 75, y: -170), vertical: false) == CGPoint(x: 37.5, y: -85))
+        let across = center(CGPoint(x: 70, y: 0), vertical: false)
+        #expect(across.x == 35 && abs(across.y) > 9)
+    }
+
     @Test func controlOffsetRoundTripsThroughTheHandle() throws {
         var model = sceneModel()
         model.connections = [Connection(id: "conn", from: "a", to: "b")]

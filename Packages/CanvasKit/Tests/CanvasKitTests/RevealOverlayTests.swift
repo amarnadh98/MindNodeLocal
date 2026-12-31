@@ -236,11 +236,15 @@ struct SlideCameraEasingTests {
         let to = Camera(origin: CGPoint(x: 100, y: 40), scale: 2)
         #expect(CameraEasing.interpolate(from: from, to: to, progress: 0) == from)
         #expect(CameraEasing.interpolate(from: from, to: to, progress: 1) == to)
-        // The cubic ease at the midpoint is exactly halfway.
+        // Halfway is the geometric mean of the scales: 1→2 passes √2, so
+        // equal steps look equal.
         let middle = CameraEasing.interpolate(from: from, to: to, progress: 0.5)
-        #expect(abs(middle.origin.x - 50) < 0.001)
-        #expect(abs(middle.origin.y - 20) < 0.001)
-        #expect(abs(middle.scale - 1.5) < 0.001)
+        #expect(abs(middle.scale - 2.0.squareRoot()) < 0.001)
+        // The screen point both cameras agree on stays put all the way.
+        let fixed = CGPoint(x: 200, y: 80)
+        #expect(from.screenPoint(for: fixed) == to.screenPoint(for: fixed))
+        let during = middle.screenPoint(for: fixed)
+        #expect(abs(during.x - 200) < 0.001 && abs(during.y - 80) < 0.001)
     }
 
     @Test func easeInOutCubicIsSmoothAndMonotonic() {

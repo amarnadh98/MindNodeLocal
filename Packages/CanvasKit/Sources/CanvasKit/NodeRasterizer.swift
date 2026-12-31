@@ -88,13 +88,20 @@ struct NodeRasterKey: Equatable {
     let mediaRevision: Int?
 
     static func == (lhs: NodeRasterKey, rhs: NodeRasterKey) -> Bool {
-        lhs.title == rhs.title
+        abs(lhs.rasterScale - rhs.rasterScale) < 0.001 && lhs.differsOnlyInSharpness(from: rhs)
+    }
+
+    /// Same pixels at a different `contentsScale` (or the same one): the
+    /// existing bitmap stays valid while a zoom gesture is running.
+    func differsOnlyInSharpness(from other: NodeRasterKey) -> Bool {
+        let lhs = self
+        let rhs = other
+        return lhs.title == rhs.title
             && lhs.size == rhs.size
             && lhs.lod == rhs.lod
             && lhs.hidesTitle == rhs.hidesTitle
             && lhs.decorations == rhs.decorations
             && lhs.mediaRevision == rhs.mediaRevision
-            && abs(lhs.rasterScale - rhs.rasterScale) < 0.001
             && SceneDiffer.sameStyle(lhs.style, rhs.style)
     }
 }
@@ -130,9 +137,15 @@ enum NodeRasterizer {
         if lod {
             drawCapsule(style: node.style, in: context, frame: CGRect(origin: .zero, size: size))
         } else {
+            // A node left without words says so, like its open editor does.
+            // Only here: an export shows it as it is.
+            let isBlank = node.title.text.isEmpty && node.decorations?.image == nil
+            var style = node.style
+            if isBlank { style.textColor = style.textColor.copy(alpha: NodeTextEditor.hintOpacity) ?? style.textColor }
+            let title = isBlank ? NodeTitle(text: SceneGeometry.blankHint(isRoot: node.level == 0)) : node.title
             NodeRenderer.draw(
-                style: node.style,
-                title: hidesTitle ? NodeTitle(text: "", runs: []) : node.title,
+                style: style,
+                title: hidesTitle ? NodeTitle(text: "", runs: []) : title,
                 decorations: node.decorations,
                 measurer: measurer,
                 media: node.media,

@@ -16,11 +16,18 @@ import SwiftUI
 final class ContextualBarController {
     /// §6.3: the selection must settle for this long before the bar
     /// appears.
-    static let settleDelay: Duration = .milliseconds(300)
+    static let settleDelay: Duration = .milliseconds(140)
+    /// While typing, the bar waits for a real pause so it never flickers
+    /// between quickly added nodes.
+    static let typingDelay: Duration = .milliseconds(650)
     /// §6.3: 12 pt above the selection.
     static let verticalGap: CGFloat = 12
 
-    private(set) var bar: NSVisualEffectView?
+    private(set) var bar: NSGlassEffectView?
+    /// The bar's row of controls (kept: the bar is built once per window).
+    private(set) var controls: NSStackView?
+    /// The controls that only make sense outside an editing session.
+    private var selectionOnly: [NSView] = []
     private var showTask: Task<Void, Never>?
     weak var host: DocumentWindowController?
 
@@ -40,12 +47,16 @@ final class ContextualBarController {
     /// live one first so a moving selection never drags the bar along.
     func selectionDidChange() {
         guard let host else { return }
-        showTask?.cancel()
         dismiss()
         guard Self.isEnabled, host.window?.isVisible == true else { return }
-        let delay = Self.settleDelay
+        let delay = host.canvas.isEditing ? Self.typingDelay : Self.settleDelay
         showTask = Task { [weak self, weak host] in
             try? await Task.sleep(for: delay)
+            // A new node is selected first and opened for typing right
+            // after: give the typing its longer pause.
+            if delay == Self.settleDelay, host?.canvas.isEditing == true {
+                try? await Task.sleep(for: Self.typingDelay)
+            }
             guard !Task.isCancelled else { return }
             self?.presentIfNeeded()
         }
@@ -53,14 +64,19 @@ final class ContextualBarController {
 
     /// Any store change or camera move repositions (or drops) the bar.
     func reposition() {
+        // Only a bar already on screen moves now; a hidden one waits for
+        // its own settle, so it can't pop in mid-gesture.
+        guard isShown else { return }
         presentIfNeeded()
     }
+
+    private var isShown: Bool { bar?.superview != nil }
 
     /// The typing/dragging contract (§6.3): the bar never rides an
     /// editing session or a drag.
     func dismiss() {
+        showTask?.cancel()
         bar?.removeFromSuperview()
-        bar = nil
     }
 
     // MARK: presentation
@@ -69,7 +85,7 @@ final class ContextualBarController {
     /// returns true when the bar is on screen afterwards.
     @discardableResult
     private func presentIfNeeded() -> Bool {
-        guard let host, let window = host.window, !host.canvas.isEditing,
+        guard let host, host.canvas.window != nil,
             !host.canvas.isDragging, !host.canvas.selection.isEmpty, Self.isEnabled
         else {
             dismiss()
@@ -92,48 +108,76 @@ final class ContextualBarController {
             size: CGSize(width: combined.width * scale, height: combined.height * scale))
 
         let bar = self.bar ?? makeBar()
-        if bar.superview == nil {
-            window.contentView?.addSubview(bar)
+        self.bar = bar
+        for view in selectionOnly { view.isHidden = canvas.isEditing }
+        let appearing = bar.superview == nil
+        if appearing {
+            canvas.addSubview(bar)
         }
-        let size = bar.fittingSize
-        // Above the selection (the view is flipped); below when there
-        // is no room above.
-        let above = viewRect.minY - Self.verticalGap - size.height
-        let y = above >= 0 ? above : viewRect.maxY + Self.verticalGap
+        controls?.layoutSubtreeIfNeeded()
+        let size = controls?.fittingSize ?? bar.fittingSize
+        bar.setFrameSize(size)
         let x = min(
             max(viewRect.midX - size.width / 2, 8),
             max(canvas.bounds.width - size.width - 8, 8))
+        var others = scene.nodes.values.filter { !canvas.selection.contains($0.id) }.map { node in
+            CGRect(
+                origin: canvas.camera.screenPoint(for: node.frame.origin),
+                size: CGSize(width: node.frame.width * scale, height: node.frame.height * scale))
+        }
+        if let tools = host.drawingChrome.palette, !tools.isHidden { others.append(tools.frame) }
+        let y = Self.top(size: size, x: x, selection: viewRect, others: others, in: canvas.bounds)
         bar.setFrameOrigin(NSPoint(x: x, y: y))
-        self.bar = bar
         syncShapeSegment()
+        if appearing { fadeIn(bar) }
         return true
     }
 
     // MARK: construction
 
-    private func makeBar() -> NSVisualEffectView {
-        let bar = NSVisualEffectView()
-        bar.material = .hudWindow
-        bar.blendingMode = .behindWindow
-        bar.state = .active
-        bar.wantsLayer = true
-        bar.layer?.cornerRadius = 10
-        bar.layer?.masksToBounds = true
+    /// Above the selection, or below it when that covers less of the map
+    /// (the view is flipped).
+    static func top(
+        size: CGSize, x: CGFloat, selection: CGRect, others: [CGRect], in bounds: CGRect
+    ) -> CGFloat {
+        let above = selection.minY - verticalGap - size.height
+        let below = selection.maxY + verticalGap
+        guard above >= bounds.minY else { return below }
+        guard below + size.height <= bounds.maxY else { return above }
+        func covered(_ y: CGFloat) -> CGFloat {
+            let bar = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            return others.reduce(0) { sum, other in
+                let shared = bar.intersection(other)
+                return shared.isNull ? sum : sum + shared.width * shared.height
+            }
+        }
+        return covered(below) < covered(above) ? below : above
+    }
 
+    private func makeBar() -> NSGlassEffectView {
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         stack.setViews(buildControls(), in: .leading)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: bar.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-        ])
+        controls = stack
+        let bar = NSGlassEffectView()
+        bar.cornerRadius = 14
+        bar.contentView = stack
         return bar
+    }
+
+    /// A short fade: the bar arrives, it doesn't pop.
+    private func fadeIn(_ bar: NSView) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            bar.alphaValue = 1
+            return
+        }
+        bar.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            bar.animator().alphaValue = 1
+        }
     }
 
     /// §6.3's node-selection controls. The leading Box|Line segmented
@@ -142,8 +186,9 @@ final class ContextualBarController {
     /// to the existing first-responder actions. The full eleven-shape
     /// list stays in the inspector's Style tab and Format ▸ Style.
     private func buildControls() -> [NSView] {
-        guard let host else { return [] }
-        var views: [NSView] = [shapeSegment(), fillPopup()]
+        guard host != nil else { return [] }
+        let shape = shapeSegment()
+        var views: [NSView] = [shape, fillPopup()]
         views.append(button("bold", "Bold text", #selector(boldAction)))
         views.append(button("italic", "Italic text", #selector(italicAction)))
         views.append(NSStackView.separator())
@@ -154,12 +199,15 @@ final class ContextualBarController {
         views.append(NSStackView.separator())
         let more = button("ellipsis.circle", "More style options", #selector(moreAction))
         views.append(more)
+        selectionOnly = views.filter { $0 !== shape }
         return views
     }
 
     private func fillPopup() -> NSView {
         let button = NSButton()
-        button.bezelStyle = .texturedRounded
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.refusesFirstResponder = true
         button.controlSize = .small
         button.title = ""
         button.image = NSImage(
@@ -174,7 +222,9 @@ final class ContextualBarController {
 
     private func button(_ symbol: String, _ tooltip: String, _ action: Selector) -> NSView {
         let button = NSButton()
-        button.bezelStyle = .texturedRounded
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.refusesFirstResponder = true
         button.controlSize = .small
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
         button.imagePosition = .imageOnly

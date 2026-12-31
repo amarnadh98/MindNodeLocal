@@ -28,6 +28,8 @@ public struct ConnectionVisual {
     /// When non-nil the connection renders with a selection halo in
     /// this color under its stroke (F-REL-1's selectability).
     public let selectionHalo: CGColor?
+    /// Painted behind the label so the line does not run through it.
+    public let labelBackground: CGColor?
 
     public init(
         id: String,
@@ -42,7 +44,8 @@ public struct ConnectionVisual {
         labelCenter: CGPoint,
         labelColor: CGColor,
         labelFont: FontSpec,
-        selectionHalo: CGColor? = nil
+        selectionHalo: CGColor? = nil,
+        labelBackground: CGColor? = nil
     ) {
         self.id = id
         self.path = path
@@ -57,6 +60,7 @@ public struct ConnectionVisual {
         self.labelColor = labelColor
         self.labelFont = labelFont
         self.selectionHalo = selectionHalo
+        self.labelBackground = labelBackground
     }
 }
 
@@ -144,8 +148,6 @@ public enum RelationRenderer {
         connection: ConnectionVisual, measurer: TextMeasurer, in context: CGContext
     ) {
         context.saveGState()
-        context.translateBy(x: -connection.bounds.minX, y: -connection.bounds.minY)
-
         if let halo = connection.selectionHalo {
             context.setStrokeColor(halo)
             context.setLineWidth(connection.lineWidth + 2)
@@ -177,12 +179,14 @@ public enum RelationRenderer {
         }
 
         if let label = connection.label, !label.isEmpty {
-            let labelCenter = CGPoint(
-                x: connection.labelCenter.x - connection.bounds.minX,
-                y: connection.labelCenter.y - connection.bounds.minY)
+            if let background = connection.labelBackground {
+                context.setFillColor(background)
+                context.addPath(labelPill(connection, measurer: measurer))
+                context.fillPath()
+            }
             drawPlainText(
                 label,
-                center: labelCenter,
+                center: connection.labelCenter,
                 font: connection.labelFont,
                 color: connection.labelColor,
                 measurer: measurer,
@@ -197,8 +201,6 @@ public enum RelationRenderer {
         boundary: BoundaryVisual, measurer: TextMeasurer, in context: CGContext
     ) {
         context.saveGState()
-        context.translateBy(x: -boundary.bounds.minX, y: -boundary.bounds.minY)
-
         context.setFillColor(boundary.fillColor)
         context.addPath(boundary.outline)
         context.fillPath()
@@ -224,12 +226,9 @@ public enum RelationRenderer {
         context.setLineDash(phase: 0, lengths: [])
 
         if let title = boundary.title, !title.isEmpty {
-            let titleCenter = CGPoint(
-                x: boundary.titleCenter.x - boundary.bounds.minX,
-                y: boundary.titleCenter.y - boundary.bounds.minY)
             drawPlainText(
                 title,
-                center: titleCenter,
+                center: boundary.titleCenter,
                 font: boundary.titleFont,
                 color: boundary.titleColor,
                 measurer: measurer,
@@ -242,7 +241,6 @@ public enum RelationRenderer {
     /// theme's connection color.
     public static func draw(summary: SummaryVisual, in context: CGContext) {
         context.saveGState()
-        context.translateBy(x: -summary.bounds.minX, y: -summary.bounds.minY)
         context.setStrokeColor(summary.color)
         context.setFillColor(summary.color)
         context.setLineWidth(summary.lineWidth)
@@ -269,6 +267,18 @@ public enum RelationRenderer {
         for connection in connections {
             draw(connection: connection, measurer: measurer, in: context)
         }
+    }
+
+    /// The rounded patch behind a connection's label.
+    public static func labelPill(_ connection: ConnectionVisual, measurer: TextMeasurer) -> CGPath {
+        let size = measurer.nodeTitleSize(
+            NodeTitle(text: connection.label ?? ""), font: connection.labelFont, maxWidth: 400)
+        let rect = CGRect(
+            x: connection.labelCenter.x - size.width / 2, y: connection.labelCenter.y - size.height / 2,
+            width: size.width, height: size.height
+        ).insetBy(dx: -6, dy: -2)
+        let radius = min(6, rect.height / 2)
+        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
     /// Plain single-line text centered on `center` — the label/title

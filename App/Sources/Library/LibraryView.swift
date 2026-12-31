@@ -18,7 +18,9 @@ struct LibraryView: View {
                 mapList
             }
         }
-        .safeAreaInset(edge: .bottom) { statusFooter }
+        .safeAreaInset(edge: .bottom) {
+            if showsFooter { statusFooter }
+        }
         .frame(minWidth: 720, minHeight: 420)
         .task { await model.reload() }
         .onChange(of: model.section) { _, _ in
@@ -27,6 +29,12 @@ struct LibraryView: View {
         .onChange(of: model.searchQuery) { _, _ in
             Task { await model.reload() }
         }
+    }
+
+    /// Templates and concepts aren't counted in maps.
+    private var showsFooter: Bool {
+        if !model.statusMessage.isEmpty { return true }
+        return model.section != .templates && model.section != .conceptIndex
     }
 
     /// The Library's map browser: a search-driven list or the current
@@ -77,13 +85,12 @@ struct LibraryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityLabel("No maps")
     }
 
     private var statusFooter: some View {
         HStack {
             if model.statusMessage.isEmpty {
-                Text("\(model.entries.count) maps")
+                Text(model.entries.count == 1 ? "1 map" : "\(model.entries.count) maps")
             } else {
                 Text(model.statusMessage)
             }
@@ -93,7 +100,6 @@ struct LibraryView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .accessibilityLabel("Library status")
     }
 }
 

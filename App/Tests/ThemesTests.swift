@@ -113,7 +113,7 @@ struct ThemesTests {
         // New documents adopt the default (F-STY-6).
         defaults.set("graphite", forKey: ThemeCatalog.defaultThemeKey)
         let document = MapDocument()
-        #expect(document.model.theme == ThemeSelection(id: "graphite"))
+        #expect(document.model.theme?.id == "graphite")
         document.close()
     }
 

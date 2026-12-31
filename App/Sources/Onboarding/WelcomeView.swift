@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// F-ONB-1: the first-launch welcome. Three cards — Think · Present ·
-/// Learn, the app's one-line purpose (SPEC §1) — then "Open Sample
-/// Map" (the tour map that teaches by doing) or "New Map". The seen
+/// F-ONB-1: the first-launch welcome. Four cards — Think · Draw ·
+/// Present · Learn, the app's purpose (SPEC §1) — then "Open Sample
+/// Map" (the tour map that teaches by doing), "New Map" or "New
+/// Diagram". The seen
 /// flag persists in UserDefaults; Help ▸ "Welcome to Arbor" reopens
 /// the window regardless, and closing it counts as seen (a dismissed
 /// welcome never nags).
@@ -32,7 +33,7 @@ final class WelcomeCoordinator: NSObject, NSWindowDelegate {
             return
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 440),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false)
@@ -45,8 +46,12 @@ final class WelcomeCoordinator: NSObject, NSWindowDelegate {
         window.center()
         let coordinator = WelcomeActions(
             openSampleMap: { [weak self] in self?.openSampleMap() },
-            newMap: { [weak self] in self?.newMap() })
-        window.contentView = NSHostingView(rootView: WelcomeView(actions: coordinator))
+            newMap: { [weak self] in self?.newMap() },
+            newDiagram: { [weak self] in self?.newDiagram() })
+        let face = NSHostingView(rootView: WelcomeView(actions: coordinator))
+        // The window's size is fixed; the cards must not stretch it.
+        face.sizingOptions = []
+        window.contentView = face
         window.delegate = self
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -65,6 +70,12 @@ final class WelcomeCoordinator: NSObject, NSWindowDelegate {
     private func newMap() {
         markSeenAndClose()
         NSDocumentController.shared.newDocument(nil)
+    }
+
+    /// "New Diagram": the same blank canvas as File ▸ New Diagram.
+    private func newDiagram() {
+        markSeenAndClose()
+        NSApp.sendAction(#selector(AppDelegate.newDiagramAction(_:)), to: NSApp.delegate, from: nil)
     }
 
     /// For hosted tests: the open welcome window, if any.
@@ -99,47 +110,39 @@ final class WelcomeCoordinator: NSObject, NSWindowDelegate {
 struct WelcomeActions: Sendable {
     var openSampleMap: @MainActor () -> Void = {}
     var newMap: @MainActor () -> Void = {}
+    var newDiagram: @MainActor () -> Void = {}
 }
 
-/// The welcome face: the three cards plus the two doors.
+/// The welcome face: the four cards plus the three doors.
 struct WelcomeView: View {
     let actions: WelcomeActions
 
     private struct Card {
         let title: String
         let symbol: String
-        let lines: [String]
+        let text: String
     }
 
     private let cards: [Card] = [
         Card(
-            title: "Think",
-            symbol: "lightbulb.max",
-            lines: [
-                "Type one idea, press ⇥, type the next.",
-                "The map grows as fast as you think.",
-            ]),
+            title: "Think", symbol: "lightbulb.max",
+            text: "Type one idea, press ⇥, type the next. The map grows as fast as you think."),
         Card(
-            title: "Present",
-            symbol: "play.circle",
-            lines: [
-                "Turn any map into a talk — branches",
-                "build on screen, one key press at a time.",
-            ]),
+            title: "Draw", symbol: "scribble.variable",
+            text: "Sketch an architecture by hand. Arrows stay attached when you move things."),
         Card(
-            title: "Learn",
-            symbol: "graduationcap",
-            lines: [
-                "Mark a branch and study it: the map",
-                "remembers what you forgot, and when.",
-            ]),
+            title: "Present", symbol: "play.circle",
+            text: "Turn any map into a talk. Branches build on screen, one key press at a time."),
+        Card(
+            title: "Learn", symbol: "graduationcap",
+            text: "Mark a branch and study it. The map remembers what you forgot, and when."),
     ]
 
     var body: some View {
         VStack(spacing: 24) {
             Text("Welcome to Arbor")
                 .font(.system(size: 26, weight: .bold))
-            Text("A quiet place to grow your ideas — then present them, and learn them.")
+            Text("One canvas for mind maps and hand-drawn diagrams. Your files stay on this Mac.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -149,35 +152,35 @@ struct WelcomeView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: card.symbol)
                             .font(.system(size: 30))
+                            .frame(height: 40)
                             .foregroundStyle(Color.accentColor)
                             .accessibilityHidden(true)
                         Text(card.title)
                             .font(.title3.weight(.semibold))
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(card.lines, id: \.self) { line in
-                                Text(line)
-                            }
-                        }
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        Text(card.text)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(
                         Color(nsColor: .controlBackgroundColor),
                         in: RoundedRectangle(cornerRadius: 12)
                     )
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(card.title). \(card.lines.joined(separator: " "))")
+                    .accessibilityLabel("\(card.title). \(card.text)")
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 12) {
                 Button("Open Sample Map", action: actions.openSampleMap)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                 Button("New Map", action: actions.newMap)
+                    .controlSize(.large)
+                Button("New Diagram", action: actions.newDiagram)
                     .controlSize(.large)
             }
             Text("The sample map is a tour — every branch tells you which key to press next.")

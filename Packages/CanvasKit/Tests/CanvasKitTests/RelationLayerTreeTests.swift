@@ -290,4 +290,27 @@ struct RelationInteractionTests {
         try inverse.apply(to: &working)
         #expect(working == model)
     }
+
+    /// Labels used to be shifted twice and fall outside their own bitmap.
+    @MainActor
+    @Test func aConnectionLabelIsPaintedInsideItsRaster() throws {
+        func painted(label: String?) throws -> Int {
+            var model = sceneModel()
+            model.connections = [
+                Connection(id: "conn", from: "branch-0", to: "branch-1", label: label)
+            ]
+            let scene = SceneGeometry.build(
+                model: model, variant: .light, measurer: SceneRenderer.sharedMeasurer)
+            let connection = try #require(scene.connections.first)
+            let image = try #require(
+                RelationRasterizer.image(
+                    overlay: .connection(connection, selected: false),
+                    bounds: connection.bounds.union(CGRect(x: 900, y: 900, width: 1, height: 1)),
+                    rasterScale: 1, measurer: SceneRenderer.sharedMeasurer,
+                    halo: CGColor(gray: 0, alpha: 1)))
+            let data = try #require(image.dataProvider?.data as Data?)
+            return stride(from: 3, to: data.count, by: 4).filter { data[$0] > 60 }.count
+        }
+        try #expect(painted(label: "because it matters") > painted(label: nil) + 100)
+    }
 }

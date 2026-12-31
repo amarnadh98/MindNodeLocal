@@ -20,6 +20,8 @@ import MapRender
 public struct SceneMediaProvider {
     /// `assets/` filename → decoded thumbnail (F-CNT-2).
     public var image: ((_ asset: String) -> CGImage?)?
+    /// The same lookup at full size, for pictures in a diagram (F-DRW-9).
+    public var picture: ((_ asset: String) -> CGImage?)?
     /// SF Symbol marker token → tinted glyph (F-CNT-3).
     public var marker: ((_ token: String, _ tint: CGColor) -> CGImage?)?
     /// LaTeX source → rendered glyph (F-CNT-5); nil renders the source
@@ -32,11 +34,13 @@ public struct SceneMediaProvider {
 
     public init(
         image: ((_ asset: String) -> CGImage?)? = nil,
+        picture: ((_ asset: String) -> CGImage?)? = nil,
         marker: ((_ token: String, _ tint: CGColor) -> CGImage?)? = nil,
         math: ((_ latex: String, _ font: FontSpec, _ tint: CGColor) -> MathGlyph?)? = nil,
         revision: Int = 0
     ) {
         self.image = image
+        self.picture = picture
         self.marker = marker
         self.math = math
         self.revision = revision

@@ -74,7 +74,11 @@ final class DragSession {
     var modifiers: DragModifiers
     var target: DropTarget = .none
     var keyMonitor: Any?
-    fileprivate weak var overlay: DragOverlayView?
+    /// The dragged ids plus every descendant: what moves on screen.
+    var movingIDs: Set<String> = []
+    /// Ticks while the pointer rests near an edge, so auto-scroll keeps
+    /// going without mouse movement.
+    var scrollLink: CADisplayLink?
 
     init(grabbedID: String, dragged: [String], startModel: CGPoint, modifiers: DragModifiers) {
         self.grabbedID = grabbedID
@@ -144,7 +148,7 @@ extension CanvasView {
         session.modifiers.option = modifiers.contains(.option)
         session.modifiers.command = modifiers.contains(.command)
         session.modifiers.shift = modifiers.contains(.shift)
-        session.overlay?.needsDisplay = true
+        refreshDragFeedback()
     }
 
     /// One key event during a live drag (D detach, Space connect, Esc
@@ -155,9 +159,11 @@ extension CanvasView {
         switch characters?.lowercased() {
         case "d":
             session.modifiers.detachKey = down
+            refreshDragFeedback()
             return true
         case " ":
             session.modifiers.connectKey = down
+            refreshDragFeedback()
             return true
         case "\u{1b}" where down:
             cancelDrag()
@@ -190,9 +196,9 @@ extension CanvasView {
             modifiers: DragModifiers(
                 option: pending.optionDown, command: pending.commandDown,
                 shift: pending.shiftDown))
+        session.movingIDs = DropTargetResolver.excludedIDs(dragged: Set(dragged), model: model)
         drag = .active(session)
         installKeyMonitor(into: session)
-        addOverlay(for: session)
     }
 
     private func updateDrag(at viewPoint: CGPoint) {
@@ -200,14 +206,14 @@ extension CanvasView {
         session.lastViewPoint = viewPoint
         // Panning changes the model point under the cursor, so the ghost
         // delta and the target are resolved after it.
-        autoScrollIfNeeded(viewPoint)
+        autoScrollIfNeeded(viewPoint, session: session)
         let modelPoint = camera.modelPoint(for: viewPoint)
         session.deltaModel = CGPoint(
             x: modelPoint.x - session.startModel.x,
             y: modelPoint.y - session.startModel.y)
         session.target = DropTargetResolver.resolve(
             model: model, scene: scene, dragged: Set(session.dragged), point: modelPoint)
-        session.overlay?.needsDisplay = true
+        refreshDragFeedback()
     }
 
     private func finishDrag(_ session: DragSession) {
@@ -226,7 +232,13 @@ extension CanvasView {
             if let monitor = session.keyMonitor {
                 NSEvent.removeMonitor(monitor)
             }
-            session.overlay?.removeFromSuperview()
+            session.scrollLink?.invalidate()
+            dropIndicatorLayer.path = nil
+            hideDragHint()
+            layerTree.releaseDragShift(
+                camera: camera, viewport: bounds.size, backingScale: backingScale,
+                reduceMotion: MotionPreferences.reduceMotion)
+            if board.hasAttachments { board.refresh() }
         }
         drag = nil
     }
@@ -304,9 +316,9 @@ extension CanvasView {
 
     /// The camera auto-scrolls while the cursor drags near the viewport
     /// edge (F-EDT-5): a fixed nudge per drag event toward the edge.
-    private func autoScrollIfNeeded(_ viewPoint: CGPoint) {
+    private func autoScrollIfNeeded(_ viewPoint: CGPoint, session: DragSession) {
         let margin: CGFloat = 28
-        let step: CGFloat = 14
+        let step: CGFloat = window?.isVisible == true ? 7 : 14
         var dx: CGFloat = 0
         var dy: CGFloat = 0
         if viewPoint.x < margin {
@@ -319,8 +331,25 @@ extension CanvasView {
         } else if viewPoint.y > bounds.height - margin {
             dy = -step
         }
-        guard dx != 0 || dy != 0 else { return }
+        guard dx != 0 || dy != 0 else {
+            session.scrollLink?.invalidate()
+            session.scrollLink = nil
+            return
+        }
         panByScreen(dx: dx, dy: dy)
+        if session.scrollLink == nil, window?.isVisible == true {
+            let link = displayLink(target: self, selector: #selector(dragAutoScrollTick(_:)))
+            link.add(to: .main, forMode: .common)
+            session.scrollLink = link
+        }
+    }
+
+    @objc private func dragAutoScrollTick(_ link: CADisplayLink) {
+        guard let session = activeSession() else {
+            link.invalidate()
+            return
+        }
+        updateDrag(at: session.lastViewPoint)
     }
 
     // MARK: keys while dragging
@@ -339,94 +368,57 @@ extension CanvasView {
         }
     }
 
-    // MARK: feedback overlay
+    // MARK: feedback
 
-    private func addOverlay(for session: DragSession) {
-        let overlay = DragOverlayView(frame: bounds)
-        overlay.autoresizingMask = [.width, .height]
-        overlay.render = { [weak self] context in
-            self?.drawDragOverlay(in: context)
-        }
-        addSubview(overlay)
-        session.overlay = overlay
-    }
-
-    /// The drag feedback (F-EDT-5): (a) the hovered drop parent
-    /// highlights, (b) the landing slot draws as an insertion line, and
-    /// (c) a translucent ghost of the dragged nodes follows the cursor.
-    private func drawDragOverlay(in context: CGContext) {
+    /// The drag feedback (F-EDT-5): the dragged branch itself follows
+    /// the pointer, the hovered drop parent highlights and the landing
+    /// slot draws as an insertion line. In connect mode (⇧/Space) the
+    /// nodes stay put and a line reaches for the pointer instead.
+    private func refreshDragFeedback() {
         guard let session = activeSession(), let scene else { return }
-        let accent = NSColor.controlAccentColor.cgColor
+        let connecting = session.modifiers.connectKey || session.modifiers.shift
+        layerTree.setDragShift(
+            DragShift(ids: session.movingIDs, delta: connecting ? .zero : session.deltaModel),
+            camera: camera, viewport: bounds.size, backingScale: backingScale)
+        // Attached arrows stretch along with the dragged branch.
+        if board.hasAttachments { board.refresh() }
 
-        context.saveGState()
-        context.scaleBy(x: camera.scale, y: camera.scale)
-        context.translateBy(x: -camera.origin.x, y: -camera.origin.y)
-
-        if case .reparent(let parent, let index) = session.target,
-            let node = scene.nodes[parent]
-        {
-            let ring = node.frame.insetBy(dx: -3, dy: -3)
-            let radius: CGFloat =
-                node.style.shape == .underline ? 4 : min(10, node.style.cornerRadius + 3)
-            let path = CGPath(
-                roundedRect: ring, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            context.setStrokeColor(accent)
-            context.setLineWidth(2.5 / camera.scale)
-            context.addPath(path)
-            context.strokePath()
-            if let model = dragModel,
+        let path = CGMutablePath()
+        if connecting, let frame = scene.nodes[session.grabbedID]?.frame {
+            path.move(to: CGPoint(x: frame.midX, y: frame.midY))
+            path.addLine(to: camera.modelPoint(for: session.lastViewPoint))
+        }
+        if case .reparent(let parent, let index) = session.target, let node = scene.nodes[parent] {
+            path.addPath(CanvasLayerTree.ringPath(node: node))
+            if !connecting, let model = dragModel,
                 let line = DropTargetResolver.slotLine(
                     model: model, scene: scene, parent: parent, index: index,
                     dragged: Set(session.dragged))
             {
-                stroke(line, in: context, color: accent)
+                path.addLines(between: [line.start, line.end])
             }
         }
         // ADR-0032: an all-roots drag never inserts between siblings
         // (the corridor drop moves the map), so no insertion line
         // misleads there.
         let rootMove = dragModel.map { DragCommands.movesRoots(session.dragged, in: $0) } ?? false
-        if case .insertBetween(_, _, let line) = session.target, !rootMove {
-            stroke(line, in: context, color: accent)
+        if case .insertBetween(_, _, let line) = session.target, !rootMove, !connecting {
+            path.addLines(between: [line.start, line.end])
         }
+        showDragHint(session, movesRoots: rootMove)
 
-        context.saveGState()
-        context.setAlpha(0.5)
-        for id in session.dragged {
-            guard let node = scene.nodes[id] else { continue }
-            NodeRenderer.draw(
-                style: node.style,
-                title: node.title,
-                measurer: SceneRenderer.sharedMeasurer,
-                in: context,
-                frame: node.frame.offsetBy(dx: session.deltaModel.x, dy: session.deltaModel.y))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if dropIndicatorLayer.superlayer == nil {
+            dropIndicatorLayer.fillColor = nil
+            dropIndicatorLayer.lineCap = .round
+            dropIndicatorLayer.zPosition = 4
+            layerTree.content.addSublayer(dropIndicatorLayer)
         }
-        context.restoreGState()
-        context.restoreGState()
+        dropIndicatorLayer.strokeColor = NSColor.controlAccentColor.cgColor
+        dropIndicatorLayer.lineWidth = 2.5 / camera.scale
+        dropIndicatorLayer.transform = CanvasLayerTree.modelSpaceTransform(for: camera)
+        dropIndicatorLayer.path = path
+        CATransaction.commit()
     }
-
-    private func stroke(_ line: DropLine, in context: CGContext, color: CGColor) {
-        context.setStrokeColor(color)
-        context.setLineWidth(2 / camera.scale)
-        context.setLineCap(.round)
-        context.move(to: line.start)
-        context.addLine(to: line.end)
-        context.strokePath()
-    }
-}
-
-/// The transparent, flipped subview above the canvas that draws the drag
-/// feedback. It never intercepts events.
-@MainActor
-private final class DragOverlayView: NSView {
-    var render: ((CGContext) -> Void)?
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        render?(context)
-    }
-
-    override func hitTest(_ aPoint: NSPoint) -> NSView? { nil }
 }

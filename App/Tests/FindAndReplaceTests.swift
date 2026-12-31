@@ -35,7 +35,7 @@ struct FindAndReplaceTests {
         #expect(canvas.overlays.currentHighlightID == "a1")
 
         // The current match is on screen (camera follow).
-        let visible = canvas.camera.visibleRect(viewportSize: canvas.bounds.size)
+        let visible = canvas.cameraDestination.visibleRect(viewportSize: canvas.bounds.size)
         #expect(visible.contains(canvas.scene?.nodes["a1"]?.frame ?? .null))
 
         // ⌘G steps through: b's title, b's note (same node), b1, then

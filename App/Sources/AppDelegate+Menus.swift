@@ -24,6 +24,7 @@ extension AppDelegate {
             foldMenuItem(),
             aiMenuItem(),
             formatMenuItem(),
+            drawMenuItem(),
             viewMenuItem(),
             studyMenuItem(),
             windowMenuItem(),
@@ -43,7 +44,9 @@ extension AppDelegate {
             "File",
             [
                 item("New", #selector(NSDocumentController.newDocument(_:)), "n"),
+                item("New Diagram", #selector(AppDelegate.newDiagramAction(_:)), "N", modifiers: [.command, .shift]),
                 item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"),
+                RecentDocumentsMenu.shared.makeItem(),
                 // F-IO: foreign files import as new untitled documents.
                 item("Import…", #selector(AppDelegate.importAction(_:)), ""),
                 // F-QEN-1: the capture panel, also reachable by the
@@ -386,6 +389,9 @@ extension AppDelegate {
                 notesSidebarMenuItem(),
                 // SPEC §4.1: the status strip under the canvas.
                 statusBarMenuItem(),
+                item(
+                    "Show Drawing Tools",
+                    #selector(DocumentWindowController.toggleDrawingToolsAction(_:)), ""),
                 // F-FOC (SPEC §6.1 View + Find): Focus dims and
                 // fits the selected branch; Zen clears the stage;
                 // Quick Open / the command palette fuzzy-jump. Quick
@@ -479,7 +485,17 @@ extension AppDelegate {
         }
         shapes.submenu = shapeMenu
         return [
+            item(
+                "Switch Box/Line",
+                #selector(DocumentWindowController.toggleNodeShapeAction(_:)),
+                "l", modifiers: [.command, .option]),
             shapes,
+            item(
+                "Copy Style", #selector(DocumentWindowController.copyStyleAction(_:)),
+                "c", modifiers: [.command, .option]),
+            item(
+                "Paste Style", #selector(DocumentWindowController.pasteStyleAction(_:)),
+                "v", modifiers: [.command, .option]),
             item(
                 "Reset Style to Theme",
                 #selector(DocumentWindowController.resetStyleAction(_:)), ""),
@@ -818,7 +834,7 @@ extension AppDelegate {
         return appMenuItem
     }
 
-    private func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+    func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
         let menuItem = NSMenuItem()
         let submenu = NSMenu(title: title)
         for entry in items {
@@ -829,7 +845,7 @@ extension AppDelegate {
         return menuItem
     }
 
-    private func item(
+    func item(
         _ title: String, _ action: Selector, _ key: String,
         modifiers: NSEvent.ModifierFlags = [.command], hidden: Bool = false, tag: Int = 0
     ) -> NSMenuItem {

@@ -20,6 +20,8 @@ final class StudySessionController: NSWindowController {
     private let startedAt: Date
     private let studyDocument: MapDocument
     private let scene: CanvasScene?
+    private let hasCards: Bool
+    private let dueOnly: Bool
     /// Injectable clock so hosted tests pin grading times.
     var now: () -> Date = { Date() }
 
@@ -33,12 +35,14 @@ final class StudySessionController: NSWindowController {
 
     init(
         document: MapDocument, scopeTitle: String, entries: [StudyQueue.Entry], variant: ThemeVariant,
-        scene: CanvasScene?
+        scene: CanvasScene?, hasCards: Bool = true, dueOnly: Bool = false
     ) {
         self.studyDocument = document
         self.entries = entries
         self.startedAt = Date()
         self.scene = scene
+        self.hasCards = hasCards
+        self.dueOnly = dueOnly
 
         let styling = StudySessionView.Styling.standard(
             theme: StudyTheme.theme(for: studyDocument.model, variant: variant), variant: variant)
@@ -46,11 +50,13 @@ final class StudySessionController: NSWindowController {
 
         let window = NSWindow(
             contentRect: sessionView.bounds,
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
         window.title = "Study — \(scopeTitle)"
         window.contentView = sessionView
+        window.contentMinSize = NSSize(width: 560, height: 460)
+        window.center()
         super.init(window: window)
 
         if let scene {
@@ -72,7 +78,7 @@ final class StudySessionController: NSWindowController {
         super.showWindow(sender)
         window?.makeFirstResponder(sessionView)
         if entries.isEmpty {
-            sessionView.showEmptyState()
+            sessionView.showEmptyState(hasCards: hasCards, dueOnly: dueOnly)
         } else {
             presentCurrentCard()
         }

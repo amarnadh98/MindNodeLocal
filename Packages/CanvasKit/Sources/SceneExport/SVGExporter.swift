@@ -42,11 +42,28 @@ public enum SVGExporter {
                     + "fill=\"\(SVGSupport.cssColor(export.canvasColor))\"/>")
         }
 
+        for drawing in export.drawings where drawing.element.liesBehindMap {
+            SVGOverlayElement.emit(drawing, variant: export.variant, options: options, into: &lines)
+        }
+        for boundary in export.boundaries {
+            SVGOverlayElement.emit(
+                RelationVisuals.boundaryVisual(boundary), options: options, into: &lines)
+        }
         for branch in export.branches {
             lines.append(branchElement(branch))
         }
         for node in export.nodes {
             SVGNodeElement.emit(node, options: options, measurer: measurer, into: &lines)
+        }
+        for summary in export.summaries {
+            SVGOverlayElement.emit(RelationVisuals.summaryVisual(summary), into: &lines)
+        }
+        for connection in export.connections {
+            SVGOverlayElement.emit(
+                RelationVisuals.connectionVisual(connection), options: options, into: &lines)
+        }
+        for drawing in export.drawings where !drawing.element.liesBehindMap {
+            SVGOverlayElement.emit(drawing, variant: export.variant, options: options, into: &lines)
         }
         lines.append("</svg>")
         return lines.joined(separator: "\n") + "\n"

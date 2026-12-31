@@ -101,9 +101,16 @@ extension CanvasView {
         set { decorationActions.onQuickLookImage = newValue }
     }
 
+    /// The host's menu for what was right-clicked, already selected; the
+    /// point is in model space.
+    public var onContextMenu: ((_ target: CanvasMenuTarget, _ modelPoint: CGPoint) -> NSMenu?)? {
+        get { decorationActions.onContextMenu }
+        set { decorationActions.onContextMenu = newValue }
+    }
+
     /// A finished file drop (CanvasView+Drop): the host performs the
     /// image/attachment commands.
-    public var onDropFiles: ((_ urls: [URL], _ nodeID: String?) -> Void)? {
+    public var onDropFiles: ((_ urls: [URL], _ nodeID: String?, _ modelPoint: CGPoint) -> Void)? {
         get { decorationActions.onDropFiles }
         set { decorationActions.onDropFiles = newValue }
     }
@@ -358,11 +365,10 @@ extension CanvasView {
     /// the node's top-left so the growth reads.
     private func showResizePreview(for id: String, size: CGSize) {
         guard let frame = scene?.nodes[id]?.frame,
-            let drag = decorationActions.imageResize,
-            let backing = layer
+            let drag = decorationActions.imageResize
         else { return }
         if decorationActions.resizeLayer.superlayer == nil {
-            backing.addSublayer(decorationActions.resizeLayer)
+            layerTree.content.addSublayer(decorationActions.resizeLayer)
         }
         let growth = CGSize(
             width: size.width - drag.startSize.width, height: size.height - drag.startSize.height)
@@ -422,7 +428,14 @@ extension CanvasView {
     }
 
     public override func mouseMoved(with event: NSEvent) {
+        board.askForMoves()
         let point = convert(event.locationInWindow, from: nil)
+        if let cursor = board.hoverCursor(at: point) {
+            cursor.set()
+        } else if !spacePan.armed, NSCursor.current != .arrow {
+            NSCursor.arrow.set()
+        }
+        guard board.tool == .select else { return }
         toolTip = decorationHoverText(at: point)
         // The Node Well hover follows the pointer (SPEC §6.2,
         // CanvasView+Hover.swift).
@@ -462,7 +475,8 @@ final class DecorationActions {
     var onQuickLookAttachments: ((String) -> Void)?
     var onResizeImage: ((String, CGSize) -> Void)?
     var onQuickLookImage: ((String) -> Void)?
-    var onDropFiles: ((_ urls: [URL], _ nodeID: String?) -> Void)?
+    var onContextMenu: ((_ target: CanvasMenuTarget, _ modelPoint: CGPoint) -> NSMenu?)?
+    var onDropFiles: ((_ urls: [URL], _ nodeID: String?, _ modelPoint: CGPoint) -> Void)?
     var onDropText:
         ((_ text: String, _ format: CanvasDropTextFormat, _ nodeID: String?, _ modelPoint: CGPoint) -> Void)?
     var onDropURL: ((_ url: String, _ title: String?, _ nodeID: String?, _ modelPoint: CGPoint) -> Void)?

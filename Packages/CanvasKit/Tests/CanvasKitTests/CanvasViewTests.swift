@@ -44,6 +44,13 @@ struct CanvasViewTests {
         let content = scene.bounds.insetBy(dx: -40, dy: -40)
         #expect(visible.contains(CGPoint(x: content.minX + 5, y: content.minY + 5)))
         #expect(visible.contains(CGPoint(x: content.maxX - 5, y: content.maxY - 5)))
+
+        // Tools along the top of a short view: the map fits below them.
+        view.frame.size.height = 320
+        view.topStrip = 50
+        view.zoomToFit()
+        #expect(view.camera.screenPoint(for: scene.bounds.origin).y > 50)
+        #expect(view.camera.screenPoint(for: CGPoint(x: 0, y: scene.bounds.maxY)).y < 320)
     }
 
     @Test func zoomAroundAnchorKeepsTheAnchorModelPointPut() {

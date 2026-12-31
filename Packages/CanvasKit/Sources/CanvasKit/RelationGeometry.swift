@@ -21,16 +21,18 @@ public struct SceneConnection {
     /// True for the straight line style.
     public let straight: Bool
     public let label: String?
-    /// The label/handle position on the curve (t = 0.5).
+    /// The canvas color behind the label, so the line never runs through it.
+    public var labelBackground: CGColor?
+    /// The label's centre: on the curve, or beside a line too short to
+    /// show around it.
     public let labelPosition: CGPoint
+    /// The midpoint handle's position (F-REL-1): the t = 0.5 curve point.
+    public let handlePosition: CGPoint
     public let style: ResolvedConnectionStyle
     /// The curve sampled at fixed parameters — the hit-test polyline.
     public let samples: [CGPoint]
     /// Conservative drawing/hit bounds (label included).
     public let bounds: CGRect
-
-    /// The midpoint handle's position (F-REL-1): the t = 0.5 curve point.
-    public var handlePosition: CGPoint { labelPosition }
 }
 
 /// One boundary prepared for the canvas (F-REL-2): the outline around
@@ -46,7 +48,8 @@ public struct SceneBoundary {
     public let style: ResolvedBoundaryStyle
     public let outline: CGPath
     public let bounds: CGRect
-    /// The label's center — the outline's top-left "tab" position.
+    /// The label's center — just above the outline's top-left corner,
+    /// clear of the member nodes.
     public let titleCenter: CGPoint
 }
 
@@ -131,12 +134,16 @@ public enum RelationGeometry {
                 organic: style.organic)
             let outlineBounds = outline.boundingBoxOfPath
             var titleCenter = outlineBounds.origin
+            var titleRect = CGRect.null
             if let title = boundary.title, !title.isEmpty {
                 let titleSize = measurer.nodeTitleSize(
                     NodeTitle(text: title), font: RelationRenderer.boundaryTitleFont, maxWidth: 400)
                 titleCenter = CGPoint(
                     x: outlineBounds.minX + style.padding + titleSize.width / 2,
-                    y: outlineBounds.minY + style.padding + titleSize.height / 2)
+                    y: outlineBounds.minY - titleSize.height / 2 - 3)
+                titleRect = CGRect(
+                    x: titleCenter.x - titleSize.width / 2, y: titleCenter.y - titleSize.height / 2,
+                    width: titleSize.width + 2, height: titleSize.height + 2)
             }
             // The raster bounds carry the selection halo's overhang (and
             // a little antialias slack) so a selected outline never
@@ -149,7 +156,7 @@ public enum RelationGeometry {
                     memberIDs: memberIDs.sorted(),
                     style: style,
                     outline: outline,
-                    bounds: outlineBounds.insetBy(dx: -margin, dy: -margin),
+                    bounds: outlineBounds.union(titleRect).insetBy(dx: -margin, dy: -margin),
                     titleCenter: titleCenter))
         }
 
@@ -248,8 +255,9 @@ public enum RelationGeometry {
             style: toNode.style, frame: toFrame, direction: incoming)
         let control = RelationPath.controlPoint(from: from, to: to, storedOffset: connection.control)
         let straight = style.lineStyle == .straight
-        let labelPosition = RelationPath.point(
+        let middle = RelationPath.point(
             onConnection: from, to: to, control: control, straight: straight, parameter: 0.5)
+        var labelPosition = middle
         let samples = RelationPath.samples(from: from, to: to, control: control, straight: straight)
 
         var bounds = CGRect.null
@@ -261,12 +269,15 @@ public enum RelationGeometry {
         if let label = connection.label, !label.isEmpty {
             let labelSize = measurer.nodeTitleSize(
                 NodeTitle(text: label), font: RelationRenderer.connectionLabelFont, maxWidth: 400)
+            labelPosition = labelCenter(
+                from: from, to: to, middle: middle, size: labelSize, vertical: direction == .up || direction == .down)
             bounds = bounds.union(
                 CGRect(
                     origin: CGPoint(
                         x: labelPosition.x - labelSize.width / 2,
                         y: labelPosition.y - labelSize.height / 2),
-                    size: labelSize))
+                    size: labelSize
+                ).insetBy(dx: -8, dy: -4))
         }
         return SceneConnection(
             id: connection.id,
@@ -277,10 +288,29 @@ public enum RelationGeometry {
             control: control,
             straight: straight,
             label: connection.label,
+            labelBackground: theme.canvasColor(for: variant),
             labelPosition: labelPosition,
+            handlePosition: middle,
             style: style,
             samples: samples,
             bounds: bounds)
+    }
+
+    /// Where a label of `size` goes: over the line's middle when enough of
+    /// the line shows at both ends, otherwise next to it, on the side the
+    /// line bows to. It moves only sideways (`vertical`: the line runs
+    /// between stacked nodes), so it stays in the gap between them.
+    static func labelCenter(
+        from: CGPoint, to: CGPoint, middle: CGPoint, size: CGSize, vertical: Bool
+    ) -> CGPoint {
+        let drift = vertical ? abs(to.x - from.x) : abs(to.y - from.y)
+        let length = hypot(to.x - from.x, to.y - from.y)
+        let covered = vertical ? size.height : size.width
+        guard length < covered + 48 else { return middle }
+        let bow = vertical ? middle.x - (from.x + to.x) / 2 : middle.y - (from.y + to.y) / 2
+        let clear = (vertical ? size.width : size.height) / 2 + drift / 2 + 12
+        let shift = bow < 0 ? -clear : clear
+        return vertical ? CGPoint(x: middle.x + shift, y: middle.y) : CGPoint(x: middle.x, y: middle.y + shift)
     }
 
     // MARK: hit-testing (pure — the view and the tests share it)

@@ -80,6 +80,7 @@ extension DocumentWindowController {
     /// the plain paste adopts the target's theme (F-EDT-9).
     @objc func paste(_ sender: Any?) {
         guard !canvas.isEditing, let store else { return }
+        if pasteDrawings() { return }
         // F-CNT-2: an image on the pasteboard becomes the selection's
         // node image (one grouped `setImage`) before the text flavors.
         if mediaCoordinator.pasteImageIfPresent(clipboard) {

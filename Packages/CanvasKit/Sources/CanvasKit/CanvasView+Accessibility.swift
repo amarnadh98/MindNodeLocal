@@ -44,6 +44,9 @@ public final class CanvasAccessibility {
     /// navigation order.
     var order: [CanvasAccessibilityElement] = []
     var needsRebuild = true
+    /// Something, such as VoiceOver, has read the rows. Until then nothing
+    /// is kept up to date for it.
+    var hasReader = false
 }
 
 /// The canvas as an accessibility container (SPEC §11.6): the view
@@ -66,13 +69,26 @@ extension CanvasView {
 
     /// One row per visible scene node, in outline order.
     public override func accessibilityChildren() -> [Any]? {
+        accessibility.hasReader = true
         ensureAccessibilityElements()
-        return accessibility.order
+        return accessibility.order as [Any] + board.accessibilityElements
+    }
+
+    /// Drawings overlap (a frame lies around its contents), so the element
+    /// under a point is the one a click there would pick.
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let found = super.accessibilityHitTest(point)
+        guard found is DrawingAccessibilityElement, let window else { return found }
+        let model = camera.modelPoint(for: convert(window.convertPoint(fromScreen: point), from: nil))
+        guard let id = board.drawingID(at: model) else { return self }
+        return board.accessibilityElements.first { $0.drawingID == id } ?? found
     }
 
     public override func accessibilitySelectedChildren() -> [Any]? {
+        accessibility.hasReader = true
         ensureAccessibilityElements()
-        return selection.compactMap { accessibility.elements[$0] }
+        return selection.compactMap { accessibility.elements[$0] } as [Any]
+            + board.accessibilityElements.filter { board.selection.contains($0.drawingID) }
     }
 
     // MARK: element cache
@@ -94,12 +110,13 @@ extension CanvasView {
 
         var elements: [String: CanvasAccessibilityElement] = [:]
         for node in scene.nodes.values {
-            elements[node.id] = CanvasAccessibilityElement(canvas: self, nodeID: node.id)
+            // The same row as before, so VoiceOver keeps its place.
+            elements[node.id] =
+                accessibility.elements[node.id] ?? CanvasAccessibilityElement(canvas: self, nodeID: node.id)
         }
         for node in scene.nodes.values {
             elements[node.id]?.configure(
-                node: node, model: model, hooks: accessibility,
-                isSelected: selection.contains(node.id))
+                node: node, model: model, hooks: accessibility)
         }
         for (id, element) in elements {
             let children: [CanvasAccessibilityElement]
@@ -146,20 +163,15 @@ extension CanvasView {
 
     // MARK: VoiceOver notifications
 
-    /// Called from `selection.didSet`: refreshes the rows' selected
-    /// flags and makes VoiceOver follow (SPEC §11.6) — the container
+    /// Called from `selection.didSet`: makes VoiceOver
+    /// follow (SPEC §11.6) — the container
     /// posts selected-rows-changed, and a single newly selected row
     /// also becomes the focused element so the cursor tracks arrow-key
     /// navigation.
     func accessibilitySelectionDidChange(from oldSelection: Set<String>) {
-        guard selection != oldSelection else { return }
+        guard selection != oldSelection, accessibility.hasReader || NSWorkspace.shared.isVoiceOverEnabled
+        else { return }
         ensureAccessibilityElements()
-        for id in oldSelection {
-            accessibility.elements[id]?.setAccessibilitySelected(false)
-        }
-        for id in selection {
-            accessibility.elements[id]?.setAccessibilitySelected(true)
-        }
         NSAccessibility.post(element: self, notification: .selectedRowsChanged)
         if selection.count == 1, let id = selection.first, let element = accessibility.elements[id] {
             NSAccessibility.post(element: element, notification: .focusedUIElementChanged)

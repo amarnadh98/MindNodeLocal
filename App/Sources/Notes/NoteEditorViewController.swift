@@ -170,6 +170,7 @@ final class NoteEditorViewController: NSViewController, NSTextViewDelegate {
         header.translatesAutoresizingMaskIntoConstraints = false
         header.setHuggingPriority(.defaultLow, for: .horizontal)
 
+        detachButton.translatesAutoresizingMaskIntoConstraints = false
         detachButton.target = self
         detachButton.action = #selector(detachAction(_:))
         detachButton.bezelStyle = .accessoryBarAction

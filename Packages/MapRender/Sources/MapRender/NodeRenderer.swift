@@ -224,7 +224,8 @@ public enum NodeRenderer {
         }
         let textRect = CGRect(
             x: titleRow.minX + textOffsetX,
-            y: titleRow.minY + max(0, (titleRow.height - textSize.height) / 2),
+            y: titleRow.minY + max(0, (titleRow.height - textSize.height) / 2)
+                - style.font.opticalLift,
             width: titleRow.width,
             height: textSize.height + 2)
 

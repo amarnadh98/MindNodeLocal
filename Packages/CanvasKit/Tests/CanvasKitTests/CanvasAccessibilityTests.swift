@@ -34,6 +34,18 @@ struct CanvasAccessibilityTests {
                 == ["root", "branch-0", "leaf-0-0", "branch-1", "leaf-1-0", "branch-2", "leaf-2-0"])
     }
 
+    /// Rows are kept up once something reads them, and stay the same rows.
+    @Test func rowsAreBuiltForAReaderAndKept() throws {
+        let view = Self.makeCanvas()
+        view.setSelection(["root"])
+        #expect(view.accessibility.elements.isEmpty || NSWorkspace.shared.isVoiceOverEnabled)
+        let before = try #require(Self.row("root", in: view))
+        view.accessibility.needsRebuild = true
+        view.setSelection(["branch-0"])
+        #expect(!view.accessibility.needsRebuild)
+        #expect(try Self.row("root", in: view) === before)
+    }
+
     @Test func labelsReadTitlesAndEmptyNodesSaySo() throws {
         var model = sceneModel()
         model.nodes["branch-0"]?.title = NodeTitle(text: "  ")
@@ -126,6 +138,29 @@ struct CanvasAccessibilityTests {
         #expect(abs(zoomed.width - 2 * before.width) < 0.001)
         #expect(abs(zoomed.height - 2 * before.height) < 0.001)
         #expect(abs(zoomed.minX - 2 * before.minX) < 0.001)
+    }
+
+    /// VoiceOver and Voice Control select through the row: the map follows.
+    @Test func selectingARowSelectsTheNode() throws {
+        let view = Self.makeCanvas()
+        let row = try #require(Self.row("branch-0", in: view))
+        row.setAccessibilitySelected(true)
+        #expect(view.selection == ["branch-0"])
+        #expect(try Self.row("root", in: view)?.accessibilityPerformPress() == true)
+        #expect(view.selection == ["root"] && !row.isAccessibilitySelected())
+        try #require(Self.row("root", in: view)).setAccessibilitySelected(false)
+        #expect(view.selection.isEmpty)
+    }
+
+    @Test func selectingARowFinishesAConnection() throws {
+        let view = Self.makeCanvas()
+        var made: [String] = []
+        view.onCreateConnection = { made = [$0, $1] }
+        view.setSelection(["branch-0"])
+        view.beginConnectionMode()
+        try #require(Self.row("branch-1", in: view)).setAccessibilitySelected(true)
+        #expect(made == ["branch-0", "branch-1"])
+        #expect(view.pendingConnectionSource == nil)
     }
 
     @Test func selectionMarksRowsAndContainerSelectedChildren() throws {

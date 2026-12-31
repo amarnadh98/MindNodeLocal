@@ -303,7 +303,7 @@ struct NodeTextEditorTests {
         let expected = canvas.camera.screenPoint(
             for: CGPoint(
                 x: node.frame.minX + node.style.paddingWidth,
-                y: node.frame.minY + node.style.paddingHeight))
+                y: node.frame.minY + node.style.paddingHeight - node.style.font.opticalLift))
         #expect(abs(view.frame.minX - expected.x) < 1.5)
         #expect(abs(view.frame.minY - expected.y) < 1.5)
         // Growth room: the full wrap width at the current zoom (F-EDT-8).
@@ -314,7 +314,7 @@ struct NodeTextEditorTests {
         let moved = canvas.camera.screenPoint(
             for: CGPoint(
                 x: node.frame.minX + node.style.paddingWidth,
-                y: node.frame.minY + node.style.paddingHeight))
+                y: node.frame.minY + node.style.paddingHeight - node.style.font.opticalLift))
         #expect(abs(view.frame.minX - moved.x) < 1.5)
         #expect(abs(view.frame.minY - moved.y) < 1.5)
     }
@@ -473,6 +473,92 @@ struct NodeTextEditorTests {
             index += effective.length
         }
         return keys
+    }
+}
+
+/// Where text sits while it is typed (SPEC §11.4).
+@MainActor
+struct TypedTextPlacementTests {
+    /// The top and bottom edge of the ink, in screen points from the view's
+    /// top, on a display with `density` pixels to the point.
+    private func inkRows(of view: NSView, density: CGFloat) throws -> ClosedRange<CGFloat> {
+        let image = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int((view.bounds.width * density).rounded(.up)),
+                pixelsHigh: Int((view.bounds.height * density).rounded(.up)), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        image.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: image)
+        let rows = (0..<image.pixelsHigh).filter { y in
+            (0..<min(120, image.pixelsWide)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 }
+        }
+        let scale = CGFloat(image.pixelsHigh) / view.frame.height
+        // The last row has a height of its own.
+        return CGFloat(try #require(rows.first)) / scale...CGFloat(try #require(rows.last) + 1) / scale
+    }
+
+    /// Typed text sits where the node draws it, at every zoom and on every
+    /// line: starting or ending an edit must not move a letter.
+    @Test(arguments: [1.0, 0.5, 2.0], ["Hxxx", "Hxxx\nxxxH", "blank"])
+    func typedTextSitsWhereTheNodeDrawsIt(zoom: Double, text: String) throws {
+        var model = sceneModel()
+        if text == "blank" { model.nodes["branch-0"]?.title = NodeTitle(text: "") }
+        let harness = EditingHarness(model: model)
+        harness.canvas.camera = Camera(origin: CGPoint(x: 100, y: 50), scale: zoom)
+        harness.canvas.setSelection(["branch-0"])
+        harness.canvas.beginEditing(nodeID: "branch-0")
+        let view = try #require(harness.view)
+        view.insertText(text, replacementRange: NSRange(location: 0, length: (view.string as NSString).length))
+        let node = try #require(harness.canvas.scene?.nodes["branch-0"])
+        let lines = SceneRenderer.sharedMeasurer.titleLines(
+            NodeTitle(text: text), font: node.style.font, maxWidth: node.style.maxWidth)
+        let size = SceneRenderer.sharedMeasurer.nodeTitleSize(
+            NodeTitle(text: text), font: node.style.font, maxWidth: node.style.maxWidth)
+        let row = NodeRenderer.decorationLayout(
+            style: node.style, decorations: node.decorations, frame: node.frame
+        ).titleRow
+        let top = row.minY + max(0, (row.height - size.height) / 2) - node.style.font.opticalLift
+        let drawn = harness.canvas.camera.screenPoint(
+            for: CGPoint(x: 0, y: top + (try #require(lines.last)).baselineFromTop)
+        ).y
+        // Both kinds of display, whichever one runs the test.
+        for density in [1.0, 2.0] {
+            let ink = try inkRows(of: view, density: density)
+            let typed = view.frame.minY + ink.upperBound
+            if lines.count == 1 {
+                let capHeight = NSFont.systemFont(ofSize: node.style.font.size).capHeight * zoom
+                #expect(ink.upperBound - ink.lowerBound >= capHeight - 1.5, "letters zoom with the node")
+            }
+            #expect(abs(drawn - typed) <= 1.5, "zoom \(zoom) at \(density)x: drawn at \(drawn), typed at \(typed)")
+        }
+    }
+
+    /// The label's box stays on its arrow while the map pans, zooms and
+    /// the text grows, and its letters zoom too.
+    @Test func theConnectionLabelEditorStaysOnItsArrow() throws {
+        var model = sceneModel()
+        model.connections = [Connection(id: "k", from: "branch-0", to: "branch-1", label: "uses")]
+        let harness = EditingHarness(model: model)
+        let canvas = harness.canvas
+        canvas.setConnectionSelection(["k"])
+        canvas.beginConnectionLabelEditing()
+        let box = try #require(canvas.subviews.compactMap { $0 as? NSTextView }.first)
+        let position = try #require(canvas.scene?.connections.first?.labelPosition)
+        func check(_ step: Comment) {
+            let place = canvas.camera.screenPoint(for: position)
+            #expect(abs(box.frame.midX - place.x) < 1 && abs(box.frame.midY - place.y) < 1, step)
+            #expect(abs(box.frame.width / box.bounds.width - canvas.camera.scale) < 0.01, step)
+        }
+        check("opened")
+        canvas.panByScreen(dx: -40, dy: 25)
+        check("panned")
+        canvas.camera = Camera(origin: canvas.camera.origin, scale: 2)
+        check("zoomed")
+        let width = box.frame.width
+        box.insertText("reads and writes to", replacementRange: NSRange(location: 0, length: 4))
+        check("typed")
+        #expect(box.frame.width > width, "the box grows with the text")
+        #expect(canvas.connectionLabelEditor.isEditing)
     }
 }
 

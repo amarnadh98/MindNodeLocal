@@ -114,7 +114,8 @@ enum SVGNodeElement {
             node.title, font: node.style.font, maxWidth: content.width)
         return CGRect(
             x: content.minX + max(0, (content.width - textSize.width) / 2),
-            y: content.minY + max(0, (content.height - textSize.height) / 2),
+            y: content.minY + max(0, (content.height - textSize.height) / 2)
+                - node.style.font.opticalLift,
             width: content.width,
             height: textSize.height + 2)
     }

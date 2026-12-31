@@ -41,9 +41,10 @@ struct MigrationsTests {
         let migrated = try Migrations.migrate(v1, from: 1)
         #expect(migrated.formatVersion == ArborFormat.formatVersion)
         // Compose the steps by hand: the result must be identical.
-        let composed = Migrations.v5ToV6(
-            Migrations.v4ToV5(
-                Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1)))))
+        let composed = Migrations.v6ToV7(
+            Migrations.v5ToV6(
+                Migrations.v4ToV5(
+                    Migrations.v3ToV4(Migrations.v2ToV3(Migrations.v1ToV2(v1))))))
         #expect(migrated == composed)
     }
 

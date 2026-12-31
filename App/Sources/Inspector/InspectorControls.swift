@@ -36,7 +36,10 @@ struct ColorPickerRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
-            HStack(spacing: 4) {
+            // Wraps to the pane's width, however many colors there are.
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 18, maximum: 18), spacing: 5)], alignment: .leading, spacing: 5
+            ) {
                 if noneAllowed {
                     noFillButton
                 }
@@ -47,15 +50,10 @@ struct ColorPickerRow: View {
                     swatch(current)
                 }
                 if !recents.isEmpty {
-                    Rectangle()
-                        .fill(Color.black.opacity(0.15))
-                        .frame(width: 1, height: 14)
-                        .accessibilityHidden(true)
                     ForEach(Array(recents.enumerated()), id: \.offset) { _, hex in
                         swatch(hex, recent: true)
                     }
                 }
-                otherButton
             }
         }
         .accessibilityElement(children: .contain)
@@ -75,8 +73,10 @@ struct ColorPickerRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            otherButton
             if overridden {
-                Button("Reset to theme", action: onReset)
+                Button("Reset", action: onReset)
+                    .accessibilityLabel("Reset \(title) to theme")
                     .controlSize(.small)
                     .buttonStyle(.link)
                     .font(.caption)
@@ -203,6 +203,25 @@ struct InspectorRow<Control: View>: View {
                     .font(.caption)
                     .accessibilityLabel("Reset \(title) to theme")
             }
+        }
+    }
+}
+
+/// A number beside its − and + buttons. Two views on purpose: a labelled
+/// `Stepper` in a grouped form spreads over the whole row.
+struct NumberStepper: View {
+    let text: String
+    var dimmed = false
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text)
+                .monospacedDigit()
+                .foregroundStyle(dimmed ? Color.secondary : Color.primary)
+                .accessibilityHidden(true)
+            Stepper("", value: $value, in: range).labelsHidden()
         }
     }
 }

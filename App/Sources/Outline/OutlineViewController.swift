@@ -136,6 +136,9 @@ final class OutlineViewController: NSViewController {
     /// True while a reload mirrors model state onto the view, so the
     /// view's own change notifications never emit commands (loops).
     var isSyncingViewToModel = false
+    /// The map changed while this pane was out of sight; see
+    /// `DocumentWindowController.refreshOutline()`.
+    var isStale = false
 
     /// First-level sides from the live scene; see `sideOf(_:)`.
     private var sceneSides: [String: SidePin] = [:]
@@ -150,6 +153,9 @@ final class OutlineViewController: NSViewController {
     static let rowHeight: CGFloat = 24
     /// The per-level indent the row views' guides are drawn at.
     static let indentPerLevel: CGFloat = 16
+
+    /// What an outline without rows says.
+    let emptyHint = NSTextField(labelWithString: "")
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -171,11 +177,11 @@ final class OutlineViewController: NSViewController {
         column.width = 360
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
         outlineView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outlineView.rowHeight = Self.rowHeight
         outlineView.rowSizeStyle = .custom
         outlineView.usesAutomaticRowHeights = false
-        outlineView.usesAlternatingRowBackgroundColors = true
         outlineView.indentationPerLevel = Self.indentPerLevel
         outlineView.selectionHighlightStyle = .regular
         outlineView.registerForDraggedTypes([OutlineDataSource.rowType] + CanvasView.dropTypes)
@@ -188,6 +194,7 @@ final class OutlineViewController: NSViewController {
         scroll.drawsBackground = true
         scroll.borderType = .noBorder
         view = scroll
+        installEmptyHint(in: scroll)
         installWidthObservers()
     }
 
@@ -196,6 +203,7 @@ final class OutlineViewController: NSViewController {
     /// (and re-wrap after any pane resize, see +Layout).
     override func viewDidLayout() {
         super.viewDidLayout()
+        layoutEmptyHint()
         scheduleRowHeightRecalculation()
     }
 

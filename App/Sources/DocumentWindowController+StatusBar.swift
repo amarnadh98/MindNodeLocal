@@ -96,13 +96,32 @@ extension DocumentWindowController {
     func relayoutBottomBars() {
         focusFind.layoutForChromeChange()
         mediaCoordinator.layoutForChromeChange()
+        layoutReadOnlyBanner()
+        updateMinimapForStatusBar()
+        drawingChrome.barsHeight = activeViewMode == .outline ? 0 : openBarsHeight
+        // The outline scrolls clear of whatever lies over its ends.
+        guard let scroll = outlineController.view as? NSScrollView else { return }
+        var insets = NSEdgeInsets()
+        if activeViewMode == .outline {
+            insets.top = readOnlyBanner?.frame.height ?? 0
+            insets.bottom = statusBarBottomInset
+            insets.bottom += openBarsHeight
+        }
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = insets
     }
 
-    /// The minimap keeps its bottom-right corner clear of the strip's
-    /// 22 pt (only while both share the canvas).
+    /// The find and filter bars, when open.
+    private var openBarsHeight: CGFloat {
+        let find = focusFind.isFindBarVisible ? focusFind.findBarFrame?.height ?? 0 : 0
+        return find + (mediaCoordinator.filterBarFrame?.height ?? 0)
+    }
+
+    /// The minimap keeps its bottom-right corner clear of the strip and
+    /// of open bars (only while they share the canvas).
     private func updateMinimapForStatusBar() {
         guard let minimap, minimap.superview === canvas else { return }
-        let inset = (statusBar?.isHidden == false) ? StatusBarView.height : 0
+        let inset = statusBarBottomInset + (activeViewMode == .outline ? 0 : openBarsHeight)
         var frame = minimap.frame
         frame.origin.y = canvas.bounds.maxY - frame.height - MinimapView.canvasMargin - inset
         minimap.frame = frame
@@ -132,7 +151,8 @@ extension DocumentWindowController {
             nodeCount: model.nodes.count,
             tasksDone: tasksDone,
             tasksTotal: tasksTotal,
-            filterSummary: statusBarFilterSummary(in: model))
+            filterSummary: statusBarFilterSummary(in: model),
+            drawingCount: model.drawings?.count ?? 0)
     }
 
     /// "filter: #exam · open tasks · due today" — ids resolved to tag
@@ -204,7 +224,7 @@ extension DocumentWindowController {
         if Self.zoomPercent(of: canvas.camera.scale) != 100 {
             canvas.zoomToScale(1)
         } else {
-            canvas.zoomToFit()
+            canvas.zoomToFit(animated: true)
         }
     }
 }

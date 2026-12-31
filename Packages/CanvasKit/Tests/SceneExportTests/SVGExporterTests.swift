@@ -9,6 +9,13 @@ import Testing
 /// quotes, emoji, CJK), XML well-formedness, the outlines-text option,
 /// and a golden file for the canonical map.
 struct SVGExporterTests {
+    @Test func aTurnedDrawingIsTurnedInTheFile() {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        model.drawings = [DrawElement(kind: .diamond, x: 300, y: 300, width: 200, height: 80, angle: .pi / 2)]
+        let svg = SVGExporter.export(scene: ExportFixtures.scene(for: model), model: model)
+        #expect(svg.contains("rotate(90 400 340)"))
+    }
+
     @Test func goldenCanonicalMap() throws {
         let model = ExportFixtures.canonicalMap()
         let scene = ExportFixtures.scene(for: model)

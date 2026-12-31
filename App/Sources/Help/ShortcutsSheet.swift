@@ -64,6 +64,16 @@ enum ShortcutsSheet {
         Entry(section: "Canvas", action: "Keep a dragged node's own style", shortcut: "hold ⌘"),
         Entry(section: "Canvas", action: "Detach a dragged branch into a new root", shortcut: "D"),
         Entry(section: "Canvas", action: "Cancel a drag", shortcut: "⎋"),
+        Entry(section: "Drawing", action: "Shapes", shortcut: "R box, O circle, D diamond, U person"),
+        Entry(section: "Drawing", action: "Select / hand", shortcut: "V / H"),
+        Entry(section: "Drawing", action: "Arrow / line / pen", shortcut: "A / L / P"),
+        Entry(section: "Drawing", action: "Text / sticky note / eraser", shortcut: "T / N / E"),
+        Entry(section: "Drawing", action: "Database / cloud / queue", shortcut: "B / C / Q"),
+        Entry(section: "Drawing", action: "Keep the tool after drawing", shortcut: "hold ⇧ with its letter"),
+        Entry(section: "Drawing", action: "Write in the selected shape", shortcut: "⏎"),
+        Entry(section: "Drawing", action: "Add a linked shape", shortcut: "⌘ + arrows"),
+        Entry(section: "Drawing", action: "Go to the next shape", shortcut: "⌥ + arrows"),
+        Entry(section: "Drawing", action: "Square, circle or straight line", shortcut: "hold ⇧"),
         Entry(section: "Presenting", action: "Next build or slide", shortcut: "→ / Space / ⏎"),
         Entry(section: "Presenting", action: "Back", shortcut: "←"),
         Entry(section: "Presenting", action: "First / last slide", shortcut: "Home / End"),
@@ -84,17 +94,7 @@ enum ShortcutsSheet {
 
     /// The ⇧⌘P palette's notation (one source of truth for both
     /// surfaces).
-    static func shortcutText(of item: NSMenuItem) -> String {
-        guard !item.keyEquivalent.isEmpty else { return "" }
-        let mask = item.keyEquivalentModifierMask
-        var text = ""
-        // Apple's canonical modifier order (and SPEC §6.1's): ⌃⌥⇧⌘.
-        if mask.contains(.control) { text += "⌃" }
-        if mask.contains(.option) { text += "⌥" }
-        if mask.contains(.shift) { text += "⇧" }
-        if mask.contains(.command) { text += "⌘" }
-        return text + item.keyEquivalent
-    }
+    static func shortcutText(of item: NSMenuItem) -> String { MenuCommandListing.shortcutText(of: item) }
 
     /// Filters `entries` by a query: case-insensitive over the action,
     /// the section and the shortcut's letters.
@@ -208,7 +208,7 @@ struct ShortcutsSheetView: View {
                         Text(entry.action)
                         Spacer(minLength: 8)
                         Text(entry.shortcut)
-                            .font(.system(size: NSFont.smallSystemFontSize, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

@@ -1,5 +1,6 @@
 import Foundation
 import MapCore
+import MapRender
 
 /// One occurrence range in a node's text, in UTF-16 units — the
 /// coordinates `Run` ranges (SPEC §8.3) and `NSAttributedString` use.
@@ -23,6 +24,8 @@ public enum FindField: String, Equatable, Sendable {
     case title
     case note
     case tag
+    /// Words in the hand-drawn layer; the match's id is the drawing's.
+    case drawing
 }
 
 /// What the user can search (F-FOC-3). Tags are opt-in so a tag
@@ -36,7 +39,7 @@ public struct FindOptions: Equatable, Sendable {
     }
 }
 
-/// One node × field pair that matched, with every occurrence inside
+/// One node × field pair (or one drawing) that matched, with every occurrence inside
 /// that field's text, in order.
 public struct FindMatch: Equatable, Sendable {
     public let nodeID: String
@@ -102,7 +105,33 @@ public enum FindEngine {
                 }
             }
         }
+        for drawing in model.drawings ?? [] {
+            guard let text = drawing.text, !text.isEmpty else { continue }
+            haystack.load(text, cache: &cache)
+            let ranges = haystack.ranges(of: needle)
+            if !ranges.isEmpty {
+                results.append(FindMatch(nodeID: drawing.id, field: .drawing, text: text, ranges: ranges))
+            }
+        }
         return results
+    }
+
+    /// The drawings with every match in `matches` replaced, as one command.
+    public static func replaceCommand(
+        inDrawings matches: [FindMatch], with replacement: String, in model: MapModel
+    ) -> MapCommand? {
+        guard var drawings = model.drawings else { return nil }
+        for match in matches where match.field == .drawing {
+            guard let index = drawings.firstIndex(where: { $0.id == match.nodeID }),
+                let text = drawings[index].text
+            else { continue }
+            let new = replacedNote(text, replacing: match.ranges, with: replacement)
+            // A bare text without words would be an invisible leftover.
+            guard !new.isEmpty || drawings[index].kind != .text else { continue }
+            drawings[index].text = new.isEmpty ? nil : new
+            SketchText.fit(&drawings[index])
+        }
+        return drawings == model.drawings ? nil : .setDrawings(drawings, name: "Replace")
     }
 
     /// The next (or previous) match index with wrap-around; nil when
@@ -150,6 +179,10 @@ public enum FindEngine {
                     }
                 }
             }
+        }
+        let drawn = matches(query: query, options: FindOptions(), in: model).filter { $0.field == .drawing }
+        if let command = replaceCommand(inDrawings: drawn, with: replacement, in: model) {
+            commands.append(command)
         }
         switch commands.count {
         case 0:

@@ -15,17 +15,22 @@ extension MediaCoordinator {
     /// Finder/file drops: images become node images, everything else
     /// attachments — onto the dropped node, or a fresh root on empty
     /// canvas (SPEC §6.2).
-    func dropFiles(_ urls: [URL], onto nodeID: String?) {
+    func dropFiles(_ urls: [URL], onto nodeID: String?, at point: CGPoint) {
         guard let controller else { return }
+        // The drop decides where a file goes, not what was selected before.
+        controller.canvas.setSelection(nodeID.map { [$0] } ?? [])
+        let inDiagram = nodeID == nil && placesPictures
+        var pictures: [URL] = []
         let imageTypes: [String] = ["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"]
         var imageCount = 0
         for url in urls {
             let ext = url.pathExtension.lowercased()
             if imageTypes.contains(ext) {
-                insertImage(at: url)
+                if inDiagram { pictures.append(url) } else { insertImage(at: url) }
                 imageCount += 1
             }
         }
+        if !pictures.isEmpty { insertPictures(at: pictures, around: point) }
         let others = urls.filter { !imageTypes.contains($0.pathExtension.lowercased()) }
         guard !others.isEmpty else { return }
 
@@ -41,7 +46,7 @@ extension MediaCoordinator {
             var existing = controller.contentStore?.model.nodes[nodeID]?.attachments ?? []
             existing.append(contentsOf: attachments)
             controller.perform(.setAttachments(id: nodeID, attachments: existing)) { _ in [nodeID] }
-        } else if imageCount == 0 {
+        } else if imageCount == 0 || inDiagram {
             // Empty canvas: a fresh node carrying the attachments (the
             // image path already created its own root above).
             let node = Node(
@@ -76,7 +81,11 @@ extension MediaCoordinator {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { return false }
-        insertImageData(data, pixels: CGSize(width: image.width, height: image.height))
+        if controller.canvas.selection.isEmpty, placesPictures {
+            insertPictures([data], around: nil)
+        } else {
+            insertImageData(data, pixels: CGSize(width: image.width, height: image.height))
+        }
         return true
     }
 
@@ -177,6 +186,7 @@ extension MediaCoordinator {
         if let bar = filterBar {
             bar.removeFromSuperview()
             filterBar = nil
+            controller.relayoutBottomBars()
             apply(filter: NodeFilter(), hide: false)
             return
         }
@@ -201,10 +211,10 @@ extension MediaCoordinator {
             guard let self, let controller else { return }
             self.apply(filter: NodeFilter(query: query), hide: self.filterHides)
         }
-        window.contentView?.addSubview(bar)
+        controller.statusBarHost.addSubview(bar)
         filterBar = bar
         refreshFilterBar()
-        positionFilterBar()
+        controller.relayoutBottomBars()
         window.makeFirstResponder(bar)
     }
 
@@ -221,7 +231,10 @@ extension MediaCoordinator {
         // SPEC §4.1: the status strip owns the very bottom edge; the
         // flipped canvas docks the bar just above it. Unflipped
         // containers dock at the top, clear of the strip.
-        let inset = container.isFlipped ? (controller?.statusBarBottomInset ?? 0) : 0
+        // An open find bar comes in between.
+        let find = controller?.focusFind.findBarFrame?.height ?? 0
+        let isFinding = controller?.focusFind.isFindBarVisible == true
+        let inset = (container.isFlipped ? (controller?.statusBarBottomInset ?? 0) : 0) + (isFinding ? find : 0)
         bar.frame = NSRect(
             x: 0, y: container.bounds.height - height - inset,
             width: container.bounds.width, height: height)
@@ -238,7 +251,8 @@ extension MediaCoordinator {
     /// The status strip appeared, disappeared or moved: re-dock the open
     /// filter bar above it.
     func layoutForChromeChange() {
-        guard filterBar != nil else { return }
+        guard let bar = filterBar, let host = controller?.statusBarHost else { return }
+        if bar.superview !== host { host.addSubview(bar) }
         positionFilterBar()
     }
 

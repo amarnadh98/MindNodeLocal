@@ -87,6 +87,7 @@ extension DocumentWindowController {
         installToolbar()
         installMinimap()
         installStatusBar()
+        installDrawing()
     }
 
     private func installToolbar() {
@@ -132,7 +133,7 @@ extension DocumentWindowController {
         minimap.preferredVisible =
             (UserDefaults.standard.object(forKey: Self.minimapDefaultsKey) as? Bool) ?? true
         minimap.onCameraChange = { [weak self] camera in
-            self?.canvas.camera = camera
+            self?.canvas.moveCamera(to: camera, duration: 0)
         }
     }
 
@@ -142,6 +143,7 @@ extension DocumentWindowController {
     /// toolbar's zoom % follows.
     func syncMinimapCamera() {
         minimap?.camera = canvas.camera
+        drawingChrome.minimapDidChange()
         syncZoomPercentage()
     }
 
@@ -171,6 +173,7 @@ extension DocumentWindowController {
         let updated = !current
         defaults.set(updated, forKey: Self.minimapDefaultsKey)
         minimap?.preferredVisible = updated
+        drawingChrome.minimapDidChange()
     }
 
     /// The zoom % menu's steps (F-CAN-2): pans-free zoom around the
@@ -201,17 +204,12 @@ extension DocumentWindowController {
     }
 
     private func zoomPopupItem() -> NSToolbarItem {
-        // A pull-down popup whose face shows the live zoom %; its own
-        // title is the display (usesItemFromMenu = false), so camera
-        // moves only rewrite the title, never the menu.
+        // A pull-down's face is its first item, which holds the live
+        // zoom %; camera moves only rewrite that title.
         let popup = NSPopUpButton(frame: .zero, pullsDown: true)
-        popup.usesItemFromMenu = false
         popup.font = .monospacedDigitSystemFont(
             ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        // The first item rides along at the top of the pulled-down menu
-        // (disabled, showing the current zoom) — standard pull-down form.
         let current = NSMenuItem(title: "100%", action: nil, keyEquivalent: "")
-        current.isEnabled = false
         let menu = NSMenu(title: "Zoom")
         menu.addItem(current)
         menu.addItem(.separator())

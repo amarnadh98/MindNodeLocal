@@ -40,15 +40,19 @@ public final class CanvasView: NSView {
             pruneConnectionSelection()
             // The editing node's frame may have moved (or vanished) in
             // the rebuilt scene; the overlay follows or tears down.
-            nodeTextEditor.reconcileWithScene()
+            reconcileTextEditors()
             applyScene(
                 animated: oldValue != nil && !isEditing && !nextApplyIsInstant,
                 precomputedDiff: diff)
             nextApplyIsInstant = false
             updateRubberBandLayer()
+            board.sceneDidChange()
             needsDisplay = true
         }
     }
+
+    /// The hand-drawn layer (ADR-0049): tools, shapes, arrows, ink.
+    public let board = DrawingBoard()
 
     /// Host entry for the §7.6 opt-outs: applies `newScene` with or
     /// without the relayout animation (initial load and live typing
@@ -79,9 +83,9 @@ public final class CanvasView: NSView {
             layerTree.updateCamera(
                 camera: camera, viewport: bounds.size, backingScale: backingScale)
             ensureTreeHosted()
-            nodeTextEditor.syncPosition()
+            syncEditingOverlay()
             ghostOverlay.updateCamera(camera: camera)
-            needsDisplay = true
+            board.cameraDidChange()
             // F-CAN-8: the host debounces a view-state save per camera
             // move; the camera itself is not model state.
             onCameraChange?()
@@ -96,7 +100,11 @@ public final class CanvasView: NSView {
     /// module-internal setter lets the selection extension in
     /// CanvasView+Selection.swift own the exclusivity rules.
     public internal(set) var selection: Set<String> = [] {
-        didSet { accessibilitySelectionDidChange(from: oldValue) }
+        didSet {
+            accessibilitySelectionDidChange(from: oldValue)
+            // Nodes and drawings are never selected together.
+            if !selection.isEmpty { board.select([]) }
+        }
     }
 
     /// The inline editing overlay (SPEC §11.4); owns the TextKit 2 text
@@ -129,6 +137,9 @@ public final class CanvasView: NSView {
     /// window's real on-screen content size (windows open at the creation
     /// frame and resize with the window frame).
     public var needsInitialFit = true
+    /// Height of the tools the host floats along the top edge; fitting
+    /// keeps the content clear of them.
+    public var topStrip: CGFloat = 0
 
     /// Called after any selection change caused by canvas interaction.
     public var onSelectionChange: ((Set<String>) -> Void)?
@@ -221,6 +232,10 @@ public final class CanvasView: NSView {
     let rubberBandLayer = CAShapeLayer()
     private var lastLayoutSize: CGSize = .zero
     var nextApplyIsInstant = false
+    /// Drop target ring, insertion line and connect line of a live drag.
+    let dropIndicatorLayer = CAShapeLayer()
+    /// The running programmatic camera move; see CanvasView+Camera.swift.
+    var cameraAnimation: CameraAnimation?
 
     public override init(frame frameRect: NSRect) {
         self.camera = Camera()
@@ -234,7 +249,8 @@ public final class CanvasView: NSView {
         rubberBandLayer.lineWidth = 1
         rubberBandLayer.zPosition = 3
         rubberBandLayer.isHidden = true
-        layerTree.root.addSublayer(rubberBandLayer)
+        layerTree.content.addSublayer(rubberBandLayer)
+        board.attach(to: self)
     }
 
     @available(*, unavailable)
@@ -250,11 +266,25 @@ public final class CanvasView: NSView {
         rubberBandLayer.lineWidth = 1
         rubberBandLayer.zPosition = 3
         rubberBandLayer.isHidden = true
-        layerTree.root.addSublayer(rubberBandLayer)
+        layerTree.content.addSublayer(rubberBandLayer)
+        board.attach(to: self)
     }
 
     public override var isFlipped: Bool { true }
+    /// Everything on the canvas is a sublayer; the view itself has no
+    /// pixels, so AppKit must not allocate and clear a backing store.
+    public override var wantsUpdateLayer: Bool { true }
+    public override func updateLayer() {}
     public override var acceptsFirstResponder: Bool { true }
+
+    /// ⏎, ⌫, ⎋ and the arrows are menu keys for the mind map; with a
+    /// drawing selected they belong to it, so claim them before the menu.
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, board.handlesKey(event) {
+            return board.keyDown(with: event)
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     /// The theme variant matching this view's effective appearance.
     public override func viewDidChangeEffectiveAppearance() {
@@ -279,35 +309,11 @@ public final class CanvasView: NSView {
 
     // MARK: events
 
-    public override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.option) {
-            let delta = event.deltaY
-            if delta != 0 {
-                let anchor = convert(event.locationInWindow, from: nil)
-                zoom(scale: camera.scale * pow(1.1, delta), around: anchor)
-            }
-            return
-        }
-        var dx = event.scrollingDeltaX
-        var dy = event.scrollingDeltaY
-        if !event.hasPreciseScrollingDeltas {
-            let lineHeight: CGFloat = 12
-            dx *= lineHeight
-            dy *= lineHeight
-        }
-        panByScreen(dx: dx, dy: dy)
-    }
-
-    public override func magnify(with event: NSEvent) {
-        let anchor = convert(event.locationInWindow, from: nil)
-        zoom(scale: camera.scale * (1 + event.magnification), around: anchor)
-    }
-
     public override func keyDown(with event: NSEvent) {
         // ADR-0033: a plain Space down arms Space-drag pan mode
         // (CanvasView+Pan.swift) instead of falling through to the
         // replace-edit; the tap meaning is deferred to keyUp there.
-        if handleSpacePanKeyDown(event) {
+        if handleSpacePanKeyDown(event) || board.keyDown(with: event) {
             return
         }
         let characters = event.charactersIgnoringModifiers ?? ""
@@ -322,9 +328,9 @@ public final class CanvasView: NSView {
         case ("0", true, false):
             zoomToActualSize()
         case ("9", true, false), ("*", true, false):
-            zoomToFit()
+            zoomToFit(animated: true)
         case ("0", true, true):
-            zoomToSelection()
+            zoomToSelection(animated: true)
         case ("\u{f700}", false, false), ("\u{f701}", false, false),
             ("\u{f702}", false, false), ("\u{f703}", false, false):
             // F-CAN-4: plain arrows move the selection, ⇧-arrows extend
@@ -345,9 +351,8 @@ public final class CanvasView: NSView {
             // ⏎/⌘⏎ edit the selected node (F-EDT-2); ⇧⏎ (new root) and
             // ⌥⏎ (sibling above) fall through to the host's menu actions.
             beginEditingSelection()
-        case ("\u{f705}", false, false):
-            // F2 (Edit Title, §6.1).
-            beginEditingSelection()
+        // F2 (Edit Title, §6.1).
+        case ("\u{f705}", false, false): beginEditingSelection()
         case ("\u{7f}", false, _), ("\u{f728}", false, _):
             // F-EDT-4: ⌫/⌦ delete the selection, ⌥⌫ the node only.
             if let delete = onDeleteSelection, !isEditing {
@@ -382,10 +387,7 @@ public final class CanvasView: NSView {
         if handleSpacePanMouseDown(point) {
             return
         }
-        // The Node Well "+" acts before any node hit-test: it sits outside
-        // the node's frame, but its radius can overlap a neighbour.
-        if let handle = addHandle(at: point), let add = onAddChildAtHandle {
-            add(handle.nodeID, handle.side)
+        if handleToolMouseDown(point, with: event) {
             return
         }
         // ⌘L's next click (F-REL-1): a click on another node makes the
@@ -416,6 +418,9 @@ public final class CanvasView: NSView {
         // never selects the node underneath.
         if let ghost = ghostID(at: point), let accept = onGhostAccept {
             accept(ghost)
+            return
+        }
+        if nodeID(at: point) == nil, board.mouseDownBehind(at: point, with: event) {
             return
         }
         if event.clickCount == 2 {
@@ -488,6 +493,7 @@ public final class CanvasView: NSView {
                 onSelectionChange?(selection)
                 syncSelectionRings()
                 clearRelationSelection()
+                if !event.modifierFlags.contains(.shift) { board.select([]) }
             }
         }
         needsDisplay = true
@@ -495,7 +501,7 @@ public final class CanvasView: NSView {
 
     public override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if handleSpacePanMouseDragged(point) {
+        if handleSpacePanMouseDragged(point) || board.mouseDragged(with: event, at: point) {
             return
         }
         if updateRelationDrag(at: point) {
@@ -515,7 +521,7 @@ public final class CanvasView: NSView {
 
     public override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if handleSpacePanMouseUp(point) {
+        if handleSpacePanMouseUp(point) || board.mouseUp() {
             return
         }
         if finishRelationDrag(at: point) {
@@ -542,6 +548,13 @@ public final class CanvasView: NSView {
             width: rect.width / camera.scale,
             height: rect.height / camera.scale)
         let hits = grid.ids(intersecting: modelRect)
+        let drawn = board.ids(in: modelRect)
+        if !drawn.isEmpty, drawn.count >= hits.count {
+            // Whichever half of the document the marquee mostly caught.
+            let adds = !event.modifierFlags.isDisjoint(with: [.command, .shift])
+            board.select(adds ? board.selection.union(drawn) : drawn)
+            return
+        }
         if event.modifierFlags.contains(.command) {
             selection.formUnion(hits)
         } else {
@@ -552,13 +565,6 @@ public final class CanvasView: NSView {
         }
         onSelectionChange?(selection)
         syncSelectionRings()
-    }
-
-    /// ⌥/⌘ pressed or released during a drag (F-EDT-5); see
-    /// CanvasView+Drag.swift.
-    public override func flagsChanged(with event: NSEvent) {
-        handleFlagsChanged(event.modifierFlags)
-        super.flagsChanged(with: event)
     }
 }
 
@@ -579,11 +585,11 @@ extension CanvasView {
     }
 
     @objc public func zoomToFitAction(_ sender: Any?) {
-        zoomToFit()
+        zoomToFit(animated: true)
     }
 
     @objc public func zoomToSelectionAction(_ sender: Any?) {
-        zoomToSelection()
+        zoomToSelection(animated: true)
     }
 }
 
@@ -597,36 +603,32 @@ extension CanvasView {
     /// fingers, so the camera origin moves the opposite way (the same
     /// `origin -= delta` an `NSClipView` applies).
     public func panByScreen(dx: CGFloat, dy: CGFloat) {
-        camera.origin.x -= dx / camera.scale
-        camera.origin.y -= dy / camera.scale
-        needsDisplay = true
+        cancelCameraAnimation()
+        // One assignment: every `camera` write is a full layer pass.
+        camera = Camera(
+            origin: CGPoint(
+                x: camera.origin.x - dx / camera.scale, y: camera.origin.y - dy / camera.scale),
+            scale: camera.scale)
     }
 
     /// Zooms keeping the model point under `screenAnchor` fixed on screen.
     public func zoom(scale newScale: CGFloat, around screenAnchor: CGPoint) {
-        let clamped = min(max(newScale, 0.1), 4)
-        let anchorModel = camera.modelPoint(for: screenAnchor)
-        camera.scale = clamped
-        camera.origin = CGPoint(
-            x: anchorModel.x - screenAnchor.x / clamped,
-            y: anchorModel.y - screenAnchor.y / clamped)
-        needsDisplay = true
+        cancelCameraAnimation()
+        camera = camera.zoomed(to: newScale, around: screenAnchor)
     }
 
     /// Snaps to the next (or previous) F-CAN-2 zoom stop around the
     /// viewport center. Zooming in accepts the `=` character as ⌘+ (US
-    /// layouts send it unshifted).
+    /// layouts send it unshifted). Repeated presses step from where the
+    /// running animation is headed, not from mid-flight.
     public func zoomStep(_ direction: ZoomDirection) {
-        let target: CGFloat
+        let current = cameraDestination.scale
         switch direction {
         case .closer:
-            let next = Self.zoomSteps.first { $0 > camera.scale + 0.01 } ?? Self.zoomSteps.last!
-            target = next
+            zoomToScale(Self.zoomSteps.first { $0 > current + 0.01 } ?? Self.zoomSteps.last!)
         case .farther:
-            let previous = Self.zoomSteps.last { $0 < camera.scale - 0.01 } ?? Self.zoomSteps.first!
-            target = previous
+            zoomToScale(Self.zoomSteps.last { $0 < current - 0.01 } ?? Self.zoomSteps.first!)
         }
-        zoom(scale: target, around: CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
     public enum ZoomDirection {
@@ -636,7 +638,10 @@ extension CanvasView {
 
     /// Zooms to the given scale around the viewport center.
     public func zoomToScale(_ target: CGFloat) {
-        zoom(scale: target, around: CGPoint(x: bounds.midX, y: bounds.midY))
+        moveCamera(
+            to: cameraDestination.zoomed(
+                to: target, around: CGPoint(x: bounds.midX, y: bounds.midY)),
+            duration: CameraEasing.stepDuration)
     }
 
     /// Actual size (F-CAN-2: ⌘0).
@@ -646,45 +651,65 @@ extension CanvasView {
 
     /// Zooms so the whole scene fits the viewport with padding
     /// (F-CAN-2: ⌘9, also ⌘*).
-    public func zoomToFit(padding: CGFloat = 40) {
-        guard let scene, !scene.nodes.isEmpty, bounds.width > 1, bounds.height > 1 else { return }
-        let content = scene.bounds.insetBy(dx: -padding, dy: -padding)
-        guard content.width > 0, content.height > 0 else { return }
-        let scale = min(
-            bounds.width / content.width,
-            bounds.height / content.height,
-            4)
-        camera.scale = min(max(scale, 0.1), 4)
-        camera.origin = CGPoint(
-            x: content.midX - bounds.midX / camera.scale,
-            y: content.midY - bounds.midY / camera.scale)
-        needsDisplay = true
+    public func zoomToFit(padding: CGFloat = 40, animated: Bool = false) {
+        guard let content = contentBounds else { return }
+        fit(content, padding: padding, animated: animated)
     }
 
     /// Zooms so the selection fills the viewport (F-CAN-2: ⌥⌘0).
-    public func zoomToSelection(padding: CGFloat = 40) {
-        guard !selection.isEmpty, bounds.width > 1, bounds.height > 1 else {
-            zoomToFit(padding: padding)
-            return
-        }
+    public func zoomToSelection(padding: CGFloat = 40, animated: Bool = false) {
         var content: CGRect = .null
         for id in selection {
             if let node = scene?.nodes[id] {
                 content = content.union(node.frame)
             }
         }
-        guard !content.isNull else { return }
-        content = content.insetBy(dx: -padding, dy: -padding)
-        let scale = min(
-            bounds.width / content.width, bounds.height / content.height, 4)
-        camera.scale = min(max(scale, 0.1), 4)
-        camera.origin = CGPoint(
-            x: content.midX - bounds.midX / camera.scale,
-            y: content.midY - bounds.midY / camera.scale)
-        needsDisplay = true
+        for drawing in board.selectedPlaced {
+            content = content.union(drawing.frame)
+        }
+        guard !content.isNull else {
+            zoomToFit(padding: padding, animated: animated)
+            return
+        }
+        fit(content, padding: padding, animated: animated)
+    }
+
+    /// Everything there is to see, in model space; nil on a blank canvas.
+    var contentBounds: CGRect? {
+        guard let scene, !scene.nodes.isEmpty || !scene.drawings.isEmpty else { return nil }
+        return scene.bounds
     }
 
     private func clampCameraScale() {
         camera.scale = min(max(camera.scale, 0.1), 4)
+    }
+}
+
+extension CanvasView {
+    /// The first look at a map: all of it, or, when that would be too small
+    /// to read, its main topic in the middle.
+    public func showOpeningView(mainTopic id: String?) {
+        zoomToFit()
+        guard camera.scale < 0.35, let id, let frame = scene?.nodes[id]?.frame else { return }
+        let scale: CGFloat = 0.6
+        camera = Camera(
+            origin: CGPoint(x: frame.midX - bounds.midX / scale, y: frame.midY - bounds.midY / scale),
+            scale: scale)
+    }
+
+    func fit(_ rect: CGRect, padding: CGFloat, animated: Bool) {
+        let content = rect.insetBy(dx: -padding, dy: -padding)
+        guard bounds.width > 1, bounds.height > 1, content.width > 0, content.height > 0 else {
+            return
+        }
+        // The room under the tools along the top.
+        let strip = min(topStrip, bounds.height / 2)
+        let room = CGRect(x: 0, y: strip, width: bounds.width, height: bounds.height - strip)
+        let scale = min(max(min(room.width / content.width, room.height / content.height), 0.1), 4)
+        let target = Camera(
+            origin: CGPoint(
+                x: content.midX - room.midX / scale, y: content.midY - room.midY / scale),
+            scale: scale)
+        moveCamera(to: target, duration: animated ? CameraEasing.fitDuration : 0)
     }
 }

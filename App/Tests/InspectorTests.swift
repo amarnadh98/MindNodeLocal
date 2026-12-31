@@ -66,13 +66,13 @@ struct InspectorTests {
         // The main view survives the wrap: the canvas instance is the
         // split's main item's view (the scene, camera and editing state
         // never rebuild).
-        #expect(controller.inspector.mainController?.view === controller.canvas)
+        #expect(controller.inspector.mainController?.view.subviews.first === controller.canvas)
 
         // The view modes still swap the main item in place.
         controller.applyViewMode(.outline)
-        #expect(controller.inspector.mainController?.view === controller.outlineController.view)
+        #expect(controller.inspector.mainController?.view.subviews.first === controller.outlineController.view)
         controller.applyViewMode(.map)
-        #expect(controller.inspector.mainController?.view === controller.canvas)
+        #expect(controller.inspector.mainController?.view.subviews.first === controller.canvas)
 
         controller.toggleInspectorAction(nil)
         #expect(!controller.inspector.isInstalled)

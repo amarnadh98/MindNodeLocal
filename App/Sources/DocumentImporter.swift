@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import MapCore
 import MapIO
+import MapRender
 
 /// F-IO import wiring: turning a foreign file (`.opml`, `.md`, `.txt`,
 /// `.mm`, `.xmind`, `.mindnode`) into a model, and landing it as a NEW
@@ -42,7 +43,21 @@ enum DocumentImporter {
         } else {
             data = try Data(contentsOf: url)
         }
-        return try DocumentIO.importDocument(data, format: format)
+        var model = try DocumentIO.importDocument(data, format: format)
+        model.drawings = model.drawings.map(SketchText.settled)
+        // A diagram has no root to be named after: it keeps its file's name.
+        if model.title == nil, model.roots.isEmpty {
+            model.title = url.deletingPathExtension().lastPathComponent
+        }
+        return model
+    }
+
+    /// The picture files inside an importable file, by asset name.
+    static func pictures(at url: URL, format: DocumentFormat?) -> [String: Data] {
+        guard format?.id == DocumentFormats.excalidraw.id, let data = try? Data(contentsOf: url) else {
+            return [:]
+        }
+        return ExcalidrawIO.pictures(in: data)
     }
 
     /// Opens `url` as a NEW untitled document: import the model, create
@@ -67,11 +82,14 @@ enum DocumentImporter {
                 ])
         }
         document.adoptImportedModel(model)
+        document.importedUntitled = true
+        // Closing it must ask first: the import is saved nowhere yet.
+        document.updateChangeCount(.changeDone)
+        document.addPictures(
+            pictures(at: url, format: DocumentFormats.format(forExtension: url.pathExtension.lowercased())))
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
-        for controller in document.windowControllers {
-            controller.showWindow(nil)
-        }
+        document.showWindows()
         return document
     }
 

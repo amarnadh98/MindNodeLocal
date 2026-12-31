@@ -108,6 +108,23 @@ enum RelayoutAnimator {
         return animation
     }
 
+    /// Springs `layer.position` as an *additive* offset that decays to
+    /// zero, so a camera move mid-spring carries the layer along instead
+    /// of fighting it. A spring already in flight hands over its
+    /// on-screen position, so fast consecutive edits never jump back.
+    static func spring(_ layer: CALayer, from: CGPoint, to: CGPoint) {
+        var start = from
+        if layer.animation(forKey: "relayout-position") != nil, let live = layer.presentation() {
+            start = live.position
+        }
+        let animation = relayoutSpring(
+            keyPath: "position",
+            from: NSValue(point: CGPoint(x: start.x - to.x, y: start.y - to.y)),
+            to: NSValue(point: .zero))
+        animation.isAdditive = true
+        layer.add(animation, forKey: "relayout-position")
+    }
+
     /// New node: scales 0.85 → 1 and fades in, sliding out of the
     /// parent anchor (220 ms). Screen-space: the layer's own transform
     /// already carries the camera scale, so the animation's transform

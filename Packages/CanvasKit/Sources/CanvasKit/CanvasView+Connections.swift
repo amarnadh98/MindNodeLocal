@@ -45,9 +45,14 @@ extension CanvasView {
     /// on another node creates the connection; anything else cancels
     /// the mode without performing anything.
     public func completeConnectionMode(at point: CGPoint) {
+        completeConnectionMode(with: nodeID(at: point))
+    }
+
+    /// The same for a node picked without a pointer.
+    func completeConnectionMode(with target: String?) {
         guard let source = pendingConnectionSource else { return }
         pendingConnectionSource = nil
-        if let target = nodeID(at: point), target != source {
+        if let target, target != source {
             onCreateConnection?(source, target)
         }
     }
@@ -321,7 +326,7 @@ extension CanvasView {
     /// ⏎ or a double-click on the label: opens the inline editor at the
     /// label's screen rect (the same overlay approach the node editor
     /// uses, ADR-0006 — a real `NSTextView`, camera-scaled).
-    func beginConnectionLabelEditing() {
+    public func beginConnectionLabelEditing() {
         guard selectedConnectionIDs.count == 1, let id = selectedConnectionIDs.first,
             let connection = scene?.connections.first(where: { $0.id == id })
         else { return }
@@ -332,7 +337,6 @@ extension CanvasView {
         connectionLabelEditor.begin(
             connectionID: connection.id,
             text: connection.label ?? "",
-            in: labelFrame(of: connection),
             onCommit: { [weak self] connectionID, text in
                 self?.commitLabel(connectionID, text)
             })

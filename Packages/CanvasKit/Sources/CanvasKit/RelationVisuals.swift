@@ -43,10 +43,10 @@ enum RelationOverlay {
 /// the bridge between `RelationGeometry`'s scene values and the shared
 /// `RelationRenderer` drawing path (canvas rasters and export call the
 /// same functions, SPEC §11's single-renderer rule).
-enum RelationVisuals {
+public enum RelationVisuals {
     /// The boundary visual (`RelationRenderer` needs no measurer for
     /// boundaries — the title center is pre-measured in the scene).
-    static func boundaryVisual(
+    public static func boundaryVisual(
         _ boundary: SceneBoundary, selected: Bool = false, halo: CGColor = CGColor(gray: 0, alpha: 1)
     ) -> BoundaryVisual {
         BoundaryVisual(
@@ -59,21 +59,22 @@ enum RelationVisuals {
             dash: boundary.style.dash,
             title: boundary.title,
             titleCenter: boundary.titleCenter,
-            titleColor: boundary.style.stroke,
+            titleColor: boundary.style.stroke.copy(alpha: 1) ?? boundary.style.stroke,
             titleFont: RelationRenderer.boundaryTitleFont,
             selectionHalo: selected ? halo : nil)
     }
 
     /// The summary brace visual.
-    static func summaryVisual(_ summary: SceneSummary) -> SummaryVisual {
+    public static func summaryVisual(_ summary: SceneSummary) -> SummaryVisual {
         SummaryVisual(
             id: summary.id, brace: summary.brace, bounds: summary.bounds,
             color: summary.color, lineWidth: summary.width)
     }
 
     /// The connection visual, with a selection halo when selected.
-    static func connectionVisual(
-        _ connection: SceneConnection, selected: Bool, halo: CGColor
+    public static func connectionVisual(
+        _ connection: SceneConnection, selected: Bool = false,
+        halo: CGColor = CGColor(gray: 0, alpha: 1)
     ) -> ConnectionVisual {
         visual(
             for: RelationOverlay.connection(connection, selected: selected),
@@ -129,9 +130,11 @@ enum RelationVisuals {
                     dash: connection.style.dash,
                     label: connection.label,
                     labelCenter: connection.labelPosition,
-                    labelColor: connection.style.color,
+                    labelColor: connection.labelBackground.map(connection.style.color.readable(on:))
+                        ?? connection.style.color,
                     labelFont: RelationRenderer.connectionLabelFont,
-                    selectionHalo: selected ? halo : nil))
+                    selectionHalo: selected ? halo : nil,
+                    labelBackground: connection.labelBackground))
         case .boundary(let boundary, let selected):
             return .boundary(
                 boundaryVisual(boundary, selected: selected, halo: halo))
@@ -200,6 +203,7 @@ enum RelationRasterKey {
                 && left.style.width == right.style.width && left.style.dash == right.style.dash
                 && left.style.arrowheads == right.style.arrowheads
                 && SceneDiffer.sameColor(left.style.color, right.style.color)
+                && left.labelBackground == right.labelBackground
         case (
             .boundary(let left, let leftSelected), .boundary(let right, let rightSelected)
         ):

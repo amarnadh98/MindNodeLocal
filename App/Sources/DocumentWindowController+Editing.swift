@@ -49,12 +49,17 @@ extension DocumentWindowController {
         // session so a second session on this node registers separately.
         store.closeEditSession()
         canvas.setSelection([id])
+        // The selection may not have changed, but the session has ended.
+        contextualBar.selectionDidChange()
 
         switch next {
         case .none:
             break
         case .child:
-            createAfterCommit(anchor: id, inheritingSide: false, shape: childCreationShape(parent: id)) {
+            createAfterCommit(
+                anchor: id, inheritingSide: false, side: newChildSide(parent: id),
+                shape: childCreationShape(parent: id)
+            ) {
                 .addChild(parent: $0, index: nil, node: $1)
             }
         case .siblingBelow:
@@ -147,16 +152,19 @@ extension DocumentWindowController {
     /// inherit BOTH its anchor's side and its shape.
     @discardableResult
     private func createAfterCommit(
-        anchor: String, inheritingSide: Bool, shape: NodeShape?, _ make: (String, Node) -> MapCommand
+        anchor: String, inheritingSide: Bool, side: SidePin? = nil, shape: NodeShape?,
+        _ make: (String, Node) -> MapCommand
     ) -> String {
         var node = Node(id: UUID().uuidString)
         if inheritingSide {
-            node.side = store?.model.nodes[anchor]?.side
+            node.side = store?.model.nodes[anchor]?.side ?? shownSide(of: anchor)
+        } else {
+            node.side = side
         }
         if let shape {
             node.style = NodeStylePatch(shape: shape)
         }
-        perform(make(anchor, node)) { _ in [node.id] }
+        perform(holdingSides(around: [anchor], make(anchor, node))) { _ in [node.id] }
         canvas.beginEditing(nodeID: node.id)
         return node.id
     }
@@ -219,7 +227,7 @@ extension DocumentWindowController {
             ai.acceptAll()
             return
         }
-        addCommand(shapeFor: childCreationShape) { .addChild(parent: $0, index: nil, node: $1) }
+        addCommand(sideFor: newChildSide, shapeFor: childCreationShape) { .addChild(parent: $0, index: nil, node: $1) }
     }
 
     @objc func addSiblingBelowAction(_ sender: Any?) {
@@ -270,6 +278,12 @@ extension DocumentWindowController {
         if canvas.isEditing {
             // ⇧⏎ inside the text is a line break, not a new root (F-EDT-1).
             canvas.nodeTextEditor.insertLineBreak()
+            return
+        }
+        // Among drawings, the automatic slot can be anywhere, often under
+        // them: use the clear space being looked at.
+        if store?.model.drawings?.isEmpty == false {
+            createFloatingNode(at: clearSpotInView())
             return
         }
         let node = Node(id: UUID().uuidString)

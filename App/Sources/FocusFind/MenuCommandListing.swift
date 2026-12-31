@@ -64,17 +64,33 @@ enum MenuCommandListing {
         NSApp.sendAction(entry.action, to: nil, from: entry.menuItem)
     }
 
-    /// "⇧⌘F"-style shortcut text, or "" when the item has none.
+    /// "⇧⌘F"-style shortcut text, or "" when the item has none, in
+    /// Apple's modifier order (and SPEC §6.1's): ⌃⌥⇧⌘.
     static func shortcutText(of item: NSMenuItem) -> String {
-        guard !item.keyEquivalent.isEmpty else { return "" }
+        let key = item.keyEquivalent
+        guard !key.isEmpty else { return "" }
         let mask = item.keyEquivalentModifierMask
         var text = ""
-        if mask.contains(.option) { text += "⌥" }
         if mask.contains(.control) { text += "⌃" }
-        if mask.contains(.shift) { text += "⇧" }
+        if mask.contains(.option) { text += "⌥" }
+        // A capital letter implies ⇧ in a menu.
+        if mask.contains(.shift) || key != key.lowercased() { text += "⇧" }
         if mask.contains(.command) { text += "⌘" }
-        return text + item.keyEquivalent
+        return text + (keyNames[key] ?? key.uppercased())
     }
+
+    /// Keys whose character has no visible form.
+    private static let keyNames: [String: String] = {
+        var names = [
+            "\r": "⏎", "\t": "⇥", "\u{1b}": "⎋", "\u{8}": "⌫", "\u{7f}": "⌫", " ": "Space",
+            "\u{f700}": "↑", "\u{f701}": "↓", "\u{f702}": "←", "\u{f703}": "→", "\u{f728}": "⌦",
+            "\u{f729}": "Home", "\u{f72b}": "End", "\u{f72c}": "Page Up", "\u{f72d}": "Page Down",
+        ]
+        for number in 1...12 {
+            names[String(UnicodeScalar(UInt32(0xF703 + number))!)] = "F\(number)"
+        }
+        return names
+    }()
 
     /// Who in the app can perform `action` right now: the key/main
     /// window's responder chain first (NSApp.target), then — when no

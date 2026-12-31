@@ -297,13 +297,13 @@ extension Theme {
         case .none:
             return base
         case .box:
-            return Self.recast(base, to: override ?? base.shape, donor: levels.level1)
+            return Self.recast(base, to: override ?? base.shape, donor: levels.boxDonor)
         case .line:
-            return Self.recast(base, to: .underline, donor: levels.level3Plus)
+            return Self.recast(base, to: .underline, donor: levels.lineDonor)
         }
     }
 
-    private static func recast(
+    static func recast(
         _ base: ThemeLevelStyle, to shape: NodeShape, donor: ThemeLevelStyle
     ) -> ThemeLevelStyle {
         var style = base
@@ -327,6 +327,10 @@ extension Theme {
         var theme = self
         if patch.rainbowBranches != nil {
             theme.rainbowBranches = patch.rainbowBranches ?? theme.rainbowBranches
+        }
+        if let look = patch.nodeLook {
+            theme.light.levels = theme.light.levels.applying(look)
+            theme.dark.levels = theme.dark.levels.applying(look)
         }
         if let canvasColor = patch.canvasColor, ThemeHex.color(canvasColor) != nil {
             theme.light.canvasColor = canvasColor

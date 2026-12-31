@@ -18,7 +18,7 @@ struct ZenChromeSnapshot {
         var collapsed: [NSSplitViewItem] = []
         if let splitController = window.contentViewController as? NSSplitViewController {
             for item in splitController.splitViewItems
-            where !item.viewController.view.isDescendant(of: protectedView) {
+            where !item.isCollapsed && !protectedView.isDescendant(of: item.viewController.view) {
                 collapsed.append(item)
             }
         }

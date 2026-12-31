@@ -36,6 +36,7 @@ extension OutlineViewController {
         let rows = OutlineModel.rows(
             in: model, scope: openTaskScope, sideOf: sideOf)
         displayedRows = rows
+        updateEmptyHint()
         var depths: [String: Int] = [:]
         for row in rows {
             depths[row.id] = row.depth
@@ -98,6 +99,31 @@ extension OutlineViewController {
         } else {
             teardownEditor()
         }
+    }
+
+    func installEmptyHint(in scroll: NSScrollView) {
+        emptyHint.alignment = .center
+        emptyHint.maximumNumberOfLines = 0
+        emptyHint.textColor = .secondaryLabelColor
+        emptyHint.isHidden = true
+        scroll.addSubview(emptyHint)
+    }
+
+    func layoutEmptyHint() {
+        guard !emptyHint.isHidden else { return }
+        let size = emptyHint.sizeThatFits(NSSize(width: max(view.bounds.width - 40, 0), height: 200))
+        emptyHint.frame = NSRect(
+            x: ((view.bounds.width - size.width) / 2).rounded(),
+            y: ((view.bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+    }
+
+    private func updateEmptyHint() {
+        emptyHint.isHidden = !displayedRows.isEmpty
+        emptyHint.stringValue =
+            model?.nodes.isEmpty == false
+            ? "No open tasks here."
+            : "The outline lists the ideas in a mind map.\nPress ⇧⏎ to add the first one."
+        layoutEmptyHint()
     }
 
     /// Keeps the previous-options comparison in one place.

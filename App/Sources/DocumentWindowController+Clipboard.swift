@@ -28,6 +28,7 @@ extension DocumentWindowController {
     /// presses. (AppKit's `-copy:` & co. aren't exposed to Swift, hence
     /// plain `@objc` declarations rather than overrides.)
     @objc func copy(_ sender: Any?) {
+        if copyDrawings() { return }
         guard !canvas.isEditing, let store, !canvas.selection.isEmpty else { return }
         let model = store.model
         let ids = canvas.selection.sorted()
@@ -46,6 +47,10 @@ extension DocumentWindowController {
     /// ⌘X: copy, then ONE `deleteSubtrees` command — a single undo step
     /// restores the whole cut.
     @objc func cut(_ sender: Any?) {
+        if copyDrawings() {
+            board.deleteSelection()
+            return
+        }
         guard !canvas.isEditing, let store, !canvas.selection.isEmpty else { return }
         copy(sender)
         let ids = topmostSelectedIDs(in: store.model)

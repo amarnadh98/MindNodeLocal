@@ -55,7 +55,14 @@ public final class NodeTextEditor {
 
     public internal(set) weak var canvas: CanvasView?
     public private(set) var editingNodeID: String?
+    /// Edits a node in another view while the canvas is not on screen (the
+    /// outline alone); true when it took over.
+    public var editsElsewhere: ((String) -> Bool)?
     public private(set) var placeholder: String?
+    /// How strongly the hint in an empty node shows, while typing and after.
+    nonisolated static let hintOpacity: CGFloat = 0.6
+    /// True once there is something in the open editor.
+    var hasText: Bool { textView?.string.isEmpty == false }
 
     /// The overlay's text view while a session is open.
     private(set) var textView: EditingTextView?
@@ -128,6 +135,11 @@ public final class NodeTextEditor {
         }
 
         editingNodeID = nodeID
+        // A blank node always says it is waiting for text.
+        let isRoot = canvas.dragModel?.nodes[nodeID].map { $0.parent == nil } ?? false
+        let placeholder =
+            placeholder
+            ?? (node.title.text.isEmpty ? SceneGeometry.blankHint(isRoot: isRoot) : nil)
         self.placeholder = placeholder
         let font = Self.nsFont(for: node.style.font)
         let color = NSColor(cgColor: node.style.textColor) ?? NSColor.labelColor
@@ -140,7 +152,7 @@ public final class NodeTextEditor {
         view.placeholderText = placeholder
         view.placeholderAttributes = [
             .font: font,
-            .foregroundColor: color.withAlphaComponent(0.35),
+            .foregroundColor: color.withAlphaComponent(Self.hintOpacity),
         ]
         canvas.addSubview(view)
         textView = view
@@ -188,7 +200,7 @@ public final class NodeTextEditor {
         view.isHorizontallyResizable = false
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.widthTracksTextView = false
         view.autoresizingMask = []
     }
 
@@ -295,7 +307,10 @@ public final class NodeTextEditor {
         // covers the checkbox or pills). Auto-width nodes hug their text,
         // so the centering offsets are 0 and the block sits at the row's
         // top-left.
-        let draft = currentTitle() ?? node.title
+        // An empty draft is placed by its hint, so the hint sits centered
+        // in the node and is never clipped.
+        var draft = currentTitle() ?? node.title
+        if draft.text.isEmpty, let placeholder { draft = NodeTitle(text: placeholder) }
         let measured = SceneRenderer.sharedMeasurer.nodeTitleSize(
             draft, font: node.style.font, maxWidth: wrapWidth)
         let titleRow = NodeRenderer.decorationLayout(
@@ -303,17 +318,23 @@ public final class NodeTextEditor {
         ).titleRow
         let blockOrigin = CGPoint(
             x: titleRow.minX + max(0, (titleRow.width - measured.width) / 2),
-            y: titleRow.minY + max(0, (titleRow.height - measured.height) / 2))
+            y: titleRow.minY + max(0, (titleRow.height - measured.height) / 2)
+                - node.style.font.opticalLift)
 
         // Growth room: the full wrap width, so typing never wraps early.
-        // Point sizes scale with the camera (no view transform), so text
-        // renders crisp at every zoom; layout wraps identically.
+        // The view's own coordinates stay the model's and only its frame
+        // zooms, so letters, caret and selection scale with the node, stay
+        // crisp, and lines break where the node breaks them.
         let origin = camera.screenPoint(for: blockOrigin)
+        let size = CGSize(width: wrapWidth, height: max(measured.height + 4, frame.height))
         view.frame = NSRect(
             x: (origin.x).rounded(),
             y: (origin.y).rounded(),
-            width: wrapWidth * scale,
-            height: max(measured.height * scale + 4, frame.height * scale))
+            width: size.width * scale,
+            height: size.height * scale)
+        view.setBoundsSize(size)
+        view.textContainer?.size = CGSize(width: wrapWidth, height: .greatestFiniteMagnitude)
+        view.needsDisplay = true
 
         // Hit-testing stays confined to the node: clicks inside place the
         // caret, clicks outside pass through to the canvas (commit and
@@ -391,7 +412,11 @@ public final class NodeTextEditor {
     // MARK: style helpers
 
     static func baseAttributes(font: NSFont, color: NSColor) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color]
+        // With the paragraph style: the first letters typed into a blank
+        // node must sit where the finished title will.
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.25
+        return [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
     }
 
     /// `NSFont` for a theme `FontSpec`. The weight constants match
@@ -516,7 +541,8 @@ final class EditingTextView: NSTextView, CanvasInternalDragSource {
         // (1.25 multiple, like the measurer).
         let font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 14)
         let lineHeight = (font.ascender + abs(font.descender)) * 1.25
-        let offset = max(0, (lineHeight - (font.ascender + abs(font.descender))) / 2)
+        // The extra leading sits above the line, exactly like typed text.
+        let offset = max(0, lineHeight - (font.ascender + abs(font.descender)))
         NSAttributedString(string: text, attributes: attributes)
             .draw(at: NSPoint(x: 0, y: offset))
     }

@@ -150,7 +150,7 @@ struct NodeContentTests {
     /// chip. The controller listens for the day-change notification and
     /// rebuilds the whole scene against its injected clock, so "Today"
     /// becomes the overdue "Yesterday" without any model change.
-    @Test func dayChangeRebuildsDueChipsAgainstTheInjectedClock() throws {
+    @Test func dayChangeRebuildsDueChipsAgainstTheInjectedClock() async throws {
         let (document, controller, canvas) = try Self.makeShownTaskDocument()
         defer { document.close() }
 
@@ -169,7 +169,13 @@ struct NodeContentTests {
         let secondDay = try #require(
             Calendar.taskDefault.date(byAdding: .day, value: 1, to: firstDay))
         controller.currentDate = { secondDay }
-        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        // macOS announces a new day on a background thread.
+        await Task.detached {
+            NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        }.value
+        for _ in 0..<200 where canvas.scene?.nodes["parent"]?.decorations?.due?.text == "Today" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         let after = try #require(canvas.scene?.nodes["parent"]?.decorations?.due)
         #expect(after.text == "Yesterday")

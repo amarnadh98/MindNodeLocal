@@ -23,8 +23,10 @@ struct SlidesUIActions: Sendable {
     var addSlide: @MainActor () -> Void = {}
     var deleteSlide: @MainActor (Int) -> Void = { _ in }
     var duplicateSlide: @MainActor (Int) -> Void = { _ in }
-    var renameSlide: @MainActor (Int, String) -> Void = { _, _ in }
-    var setNotes: @MainActor (Int, String) -> Void = { _, _ in }
+    /// By slide id: an edit can land after the list has changed.
+    var renameSlide: @MainActor (String, String) -> Void = { _, _ in }
+    var setNotes: @MainActor (String, String) -> Void = { _, _ in }
+    var updateSlide: @MainActor (Int) -> Void = { _ in }
     var moveSlide: @MainActor (Int, Int) -> Void = { _, _ in }
     var revealChildrenOneByOne: @MainActor (Int) -> Void = { _ in }
     var clearBuild: @MainActor (Int) -> Void = { _ in }
@@ -38,15 +40,13 @@ struct SlidesUIActions: Sendable {
     var presentNow: @MainActor () -> Void = {}
 }
 
-/// The Slides sidebar panel (F-PRE-2/3): a left-edge visual-effect
-/// panel inside the canvas, hidden by default — the same hosting
-/// pattern the minimap uses, so the window's content view is never
-/// restructured.
+/// The Slides sidebar (F-PRE-2/3): a leading pane in the window's shared
+/// split, hidden by default.
 @MainActor
 final class SlidesSidebarController {
     static let width: CGFloat = 280
 
-    let panel = NSVisualEffectView()
+    private let pane = NSViewController()
     private var hosting: NSHostingView<SlidesSidebarView>!
     private(set) var isVisible = false
     private(set) var selectedDeck = 0
@@ -56,35 +56,20 @@ final class SlidesSidebarController {
     private(set) var buildRecording: [String]?
 
     init() {
-        panel.translatesAutoresizingMaskIntoConstraints = false
+        let panel = NSVisualEffectView()
         panel.material = .sidebar
         panel.blendingMode = .behindWindow
-        panel.wantsLayer = true
         hosting = NSHostingView(rootView: SlidesSidebarView(snapshot: .empty, actions: SlidesUIActions()))
-        hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.sizingOptions = []
+        hosting.frame = panel.bounds
+        hosting.autoresizingMask = [.width, .height]
         panel.addSubview(hosting)
+        pane.view = panel
     }
 
-    /// Pins the panel to the canvas's left edge (collapsed by
-    /// default).
-    func install(in canvas: NSView) {
-        canvas.addSubview(panel)
-        NSLayoutConstraint.activate([
-            panel.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
-            panel.topAnchor.constraint(equalTo: canvas.topAnchor),
-            panel.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
-            panel.widthAnchor.constraint(equalToConstant: Self.width),
-            hosting.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: panel.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
-        ])
-        panel.isHidden = true
-    }
-
-    func toggle() {
+    func toggle(in panes: InspectorPaneController) {
         isVisible.toggle()
-        panel.isHidden = !isVisible
+        panes.showSlidesPane(isVisible ? pane : nil)
     }
 
     /// True when a build-order recording is running (the host forwards
@@ -146,9 +131,7 @@ final class SlidesSidebarController {
 struct SlidesSidebarView: View {
     let snapshot: SlidesSnapshot
     let actions: SlidesUIActions
-
-    @State private var notesDraft: String = ""
-    @State private var deckNameDraft: String = ""
+    @State private var detailHeight: CGFloat = 260
 
     private var deck: Presentation? {
         snapshot.decks.indices.contains(snapshot.selectedDeck)
@@ -157,31 +140,33 @@ struct SlidesSidebarView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            header
-            if snapshot.decks.indices.contains(snapshot.selectedDeck) {
-                // The name commits once on ⏎/focus-loss (one command),
-                // not per keystroke.
-                TextField(
-                    "Deck name",
-                    text: Binding(
-                        get: { snapshot.decks[snapshot.selectedDeck].name },
-                        set: { deckNameDraft = $0 }
-                    ),
-                    onCommit: { actions.renameDeck(deckNameDraft) }
-                )
-                .textFieldStyle(.roundedBorder)
+            if let deck {
+                header
+                CommitField(title: "Presentation name", value: deck.name, commit: actions.renameDeck)
+                    .id(deck.id)
+                HStack {
+                    Button("Add Slide", action: actions.addSlide)
+                        .buttonStyle(.borderedProminent)
+                    Spacer()
+                    Button("Present", action: actions.presentNow)
+                        .buttonStyle(.bordered)
+                        .disabled(deck.slides.isEmpty)
+                }
+                Divider()
             }
-            HStack {
-                Button("Add Slide", action: actions.addSlide)
-                    .buttonStyle(.borderedProminent)
-                Spacer()
-                Button("Present", action: actions.presentNow)
-                    .buttonStyle(.bordered)
-            }
-            Divider()
             if let deck {
                 slideList(deck)
-                slideDetail(deck)
+                // In a short window the details scroll; the list and the
+                // buttons above stay.
+                if snapshot.selectedSlide != nil {
+                    ScrollView {
+                        slideDetail(deck)
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { detailHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: detailHeight)
+                    .layoutPriority(1)
+                }
             } else {
                 emptyState
             }
@@ -193,34 +178,23 @@ struct SlidesSidebarView: View {
 
     private var header: some View {
         HStack {
-            if snapshot.decks.isEmpty {
-                Text("No presentations")
-                    .foregroundStyle(.secondary)
-            } else {
-                Picker(
-                    "Deck",
-                    selection: Binding(
-                        get: { snapshot.selectedDeck },
-                        set: actions.selectDeck
-                    )
-                ) {
-                    ForEach(snapshot.decks.indices, id: \.self) { index in
-                        Text(snapshot.decks[index].name).tag(index)
-                    }
+            Picker("Presentation", selection: Binding(get: { snapshot.selectedDeck }, set: actions.selectDeck)) {
+                ForEach(snapshot.decks.indices, id: \.self) { index in
+                    Text(snapshot.decks[index].name).tag(index)
                 }
-                .labelsHidden()
             }
+            .labelsHidden()
             Spacer()
-            Button {
-                if snapshot.decks.isEmpty {
-                    actions.newDeck()
-                } else {
-                    actions.deleteDeck()
-                }
+            Menu {
+                Button("New Presentation", action: actions.newDeck)
+                Button("Delete Presentation", role: .destructive, action: actions.deleteDeck)
             } label: {
-                Image(systemName: snapshot.decks.isEmpty ? "plus" : "trash")
+                Image(systemName: "ellipsis.circle")
             }
-            .buttonStyle(.borderless)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Presentation options")
         }
     }
 
@@ -242,8 +216,6 @@ struct SlidesSidebarView: View {
                 .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("No presentations yet. New Presentation button.")
     }
 
     private func slideList(_ deck: Presentation) -> some View {
@@ -266,7 +238,7 @@ struct SlidesSidebarView: View {
                             .foregroundStyle(.secondary)
                     }
                     if !(deck.slides[index].notes ?? "").isEmpty {
-                        Image(systemName: "text.note")
+                        Image(systemName: "note.text")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -278,17 +250,19 @@ struct SlidesSidebarView: View {
             }
         }
         .listStyle(.plain)
-        .frame(minHeight: 120)
+        .scrollContentBackground(.hidden)
+        .frame(minHeight: 60)
         .overlay {
             if deck.slides.isEmpty {
                 VStack(spacing: 6) {
-                    Image(systemName: "slide")
+                    Image(systemName: "rectangle.on.rectangle")
                         .font(.system(size: 22))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text("No slides yet — Add Slide captures the map as it looks now.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -307,29 +281,18 @@ struct SlidesSidebarView: View {
             let slide = deck.slides[index]
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField(
-                        "Slide title",
-                        text: Binding(
-                            get: { slide.title ?? "" },
-                            set: { actions.renameSlide(index, $0) }
-                        )
-                    )
-                    .textFieldStyle(.roundedBorder)
+                    CommitField(title: "Slide title", value: slide.title ?? "") {
+                        actions.renameSlide(slide.id, $0)
+                    }
                     Text("Speaker notes")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextEditor(
-                        text: Binding(
-                            get: { slide.notes ?? "" },
-                            set: { notesDraft = $0 }
-                        )
-                    )
-                    .font(.callout)
-                    .frame(minHeight: 48)
-                    .border(.quaternary)
+                    CommitEditor(label: "Speaker notes", value: slide.notes ?? "") {
+                        actions.setNotes(slide.id, $0)
+                    }
                     HStack {
-                        Button("Save Notes") { actions.setNotes(index, notesDraft) }
-                            .disabled((slide.notes ?? "") == notesDraft)
+                        Button("Update") { actions.updateSlide(index) }
+                            .help("Capture the map as it looks now")
                         Spacer()
                         Button("Duplicate") { actions.duplicateSlide(index) }
                         Button("Delete") { actions.deleteSlide(index) }
@@ -338,7 +301,7 @@ struct SlidesSidebarView: View {
                     buildSection(index: index, slide: slide)
                 }
             }
-            .onAppear { notesDraft = slide.notes ?? "" }
+            .id(slide.id)
         }
     }
 
@@ -371,5 +334,69 @@ struct SlidesSidebarView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// One text field, one undo step: typing stays here until ⏎, leaving the
+/// field, or the field going away.
+private struct CommitField: View {
+    let title: String
+    let value: String
+    let commit: @MainActor (String) -> Void
+    @State private var draft: String
+    @FocusState private var isFocused: Bool
+
+    init(title: String, value: String, commit: @escaping @MainActor (String) -> Void) {
+        self.title = title
+        self.value = value
+        self.commit = commit
+        _draft = State(initialValue: value)
+    }
+
+    var body: some View {
+        TextField(title, text: $draft)
+            .textFieldStyle(.roundedBorder)
+            .focused($isFocused)
+            .onSubmit(save)
+            .onChange(of: isFocused) { if !isFocused { save() } }
+            .onChange(of: value) { draft = value }
+            .onDisappear(perform: save)
+    }
+
+    private func save() {
+        if draft != value { commit(draft) }
+    }
+}
+
+/// The same for longer text, which is also kept after a short pause.
+private struct CommitEditor: View {
+    let label: String
+    let value: String
+    let commit: @MainActor (String) -> Void
+    @State private var draft: String
+
+    init(label: String, value: String, commit: @escaping @MainActor (String) -> Void) {
+        self.label = label
+        self.value = value
+        self.commit = commit
+        _draft = State(initialValue: value)
+    }
+
+    var body: some View {
+        TextEditor(text: $draft)
+            .font(.callout)
+            .frame(minHeight: 64)
+            .border(.quaternary)
+            .accessibilityLabel(label)
+            .task(id: draft) {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { save() }
+            }
+            .onChange(of: value) { draft = value }
+            .onDisappear(perform: save)
+    }
+
+    private func save() {
+        if draft != value { commit(draft) }
     }
 }

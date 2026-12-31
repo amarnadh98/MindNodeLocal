@@ -141,7 +141,7 @@ extension DocumentWindowController {
         let scene = canvas.scene
         let controller = StudySessionController(
             document: mapDocument, scopeTitle: scopeTitle, entries: queue,
-            variant: currentVariant(), scene: scene)
+            variant: currentVariant(), scene: scene, hasCards: !cards.isEmpty, dueOnly: dueOnly)
         activeStudySession = controller
         controller.showWindow(nil)
     }

@@ -219,34 +219,42 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         background.frame = bounds
 
         let margin: CGFloat = 8
-        let fieldWidth: CGFloat = 240
+        // The replace row is below the find row.
+        let findRow = replaceHeight
+        for button in [nextButton, previousButton, tagsButton, doneButton] { button.sizeToFit() }
+        // The field gives way before the buttons run into each other.
+        let others =
+            72 + previousButton.frame.width + nextButton.frame.width + tagsButton.frame.width
+            + doneButton.frame.width + 7 * margin
+        let fieldWidth = min(240, max(80, width - others))
         var x = margin
 
-        findField.frame = NSRect(x: x, y: 6, width: fieldWidth, height: 24)
+        findField.frame = NSRect(x: x, y: findRow + 6, width: fieldWidth, height: 24)
         x += fieldWidth + margin
 
-        countLabel.frame = NSRect(x: x, y: 12, width: 72, height: 16)
+        countLabel.frame = NSRect(x: x, y: findRow + 10, width: 72, height: 16)
         x += 72 + margin
 
         nextButton.sizeToFit()
         previousButton.sizeToFit()
         let nextWidth = nextButton.frame.width
-        previousButton.frame = NSRect(x: x, y: 6, width: nextWidth, height: 24)
-        nextButton.frame.origin = NSPoint(x: x + nextWidth + 4, y: 6)
-        x += nextWidth * 2 + 8 + margin
+        let previousWidth = previousButton.frame.width
+        previousButton.frame.origin = NSPoint(x: x, y: findRow + 6)
+        nextButton.frame.origin = NSPoint(x: x + previousWidth + 4, y: findRow + 6)
+        x += previousWidth + nextWidth + 8 + margin
 
         tagsButton.sizeToFit()
-        tagsButton.frame.origin = NSPoint(x: x, y: 8)
+        tagsButton.frame.origin = NSPoint(x: x, y: findRow + 8)
         x += tagsButton.frame.width + margin
 
         doneButton.sizeToFit()
         doneButton.frame.origin = NSPoint(
-            x: width - doneButton.frame.width - margin, y: 6)
+            x: width - doneButton.frame.width - margin, y: findRow + 6)
 
         replaceRowContainer.frame = NSRect(
             x: 0, y: 0, width: width, height: replaceVisible ? Self.replaceRowHeight : 0)
         let replaceY: CGFloat = 6
-        let replaceFieldWidth: CGFloat = 240
+        let replaceFieldWidth = fieldWidth
         replaceField.frame = NSRect(x: margin, y: replaceY, width: replaceFieldWidth, height: 24)
         replaceButton.sizeToFit()
         replaceAllButton.sizeToFit()

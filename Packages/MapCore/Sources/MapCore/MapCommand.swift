@@ -134,6 +134,10 @@ public indirect enum MapCommand: Sendable, Equatable {
     case setConnections(_ connections: [Connection]?)
     /// Replaces the whole boundary list (see `setConnections`).
     case setBoundaries(_ boundaries: [Boundary]?)
+    /// Replaces the drawing elements (ADR-0049). One canvas gesture is
+    /// one command; `name` labels it in Edit ▸ Undo. The array is
+    /// copy-on-write, so an undo step costs only what changed.
+    case setDrawings(_ drawings: [DrawElement]?, name: String)
     /// Replaces the whole summary list (see `setConnections`).
     case setSummaries(_ summaries: [Summary]?)
     /// Adds `connection` (F-REL-1), or replaces the existing connection
@@ -278,6 +282,7 @@ public indirect enum MapCommand: Sendable, Equatable {
         case .moveNode, .reorderSibling, .promote, .demote, .detach: "Move Node"
         case .insertSubtrees: "Duplicate Node"
         case .group(let name, _): name
+        case .setDrawings(_, let name): name
         case .setSide, .setSidePin: "Pin Side"
         case .balanceRoots: "Balance Map"
         case .sortChildren: "Sort Children"

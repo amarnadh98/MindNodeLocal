@@ -10,10 +10,17 @@ struct StatusBarSnapshot: Equatable {
     var tasksDone: Int
     var tasksTotal: Int
     var filterSummary: String?
+    /// Hand-drawn shapes, arrows and text (ADR-0049).
+    var drawingCount = 0
 
     /// "42 nodes" / "1 node" (§7.5's UI copy is sentence case).
     var nodesText: String {
         nodeCount == 1 ? "1 node" : "\(nodeCount) nodes"
+    }
+
+    /// "3 drawings"; hidden when nothing is drawn.
+    var drawingsText: String? {
+        drawingCount == 0 ? nil : drawingCount == 1 ? "1 drawing" : "\(drawingCount) drawings"
     }
 
     /// "3/7 tasks"; hidden when the map has no tasks.
@@ -23,7 +30,9 @@ struct StatusBarSnapshot: Equatable {
 
     /// The joined trail after the zoom button.
     var summaryText: String {
-        [nodesText, tasksText, filterSummary].compactMap { $0 }.joined(separator: " · ")
+        // A pure diagram has no nodes to report.
+        [nodeCount == 0 && drawingCount > 0 ? nil : nodesText, drawingsText, tasksText, filterSummary]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     static let empty = StatusBarSnapshot(

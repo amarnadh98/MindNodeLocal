@@ -325,6 +325,9 @@ extension MapCommand {
         case .setConnections(let connections):
             model.connections = connections
 
+        case .setDrawings(let drawings, _):
+            model.drawings = drawings?.isEmpty == true ? nil : drawings
+
         case .setBoundaries(let boundaries):
             model.boundaries = boundaries
 

@@ -8,6 +8,7 @@ import SwiftUI
 /// renders, it never computes.
 struct StudyDashboardView: View {
     let snapshot: DashboardSnapshot
+    let selectScope: @MainActor (DashboardSnapshot.Scope) -> Void
 
     @State private var reminderOn =
         UserDefaults.standard.object(forKey: StudyPreferences.dailyReminderKey) as? Bool ?? false
@@ -16,6 +17,13 @@ struct StudyDashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                Picker("Show", selection: Binding(get: { snapshot.scope }, set: selectScope)) {
+                    ForEach(DashboardSnapshot.Scope.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .frame(maxWidth: .infinity)
                 caughtUpBanner
                 statRow
                 decksSection
@@ -26,7 +34,6 @@ struct StudyDashboardView: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("Study Dashboard")
     }
 
     /// F-ONB-3's Study empty state — celebratory, not an apology: a
@@ -42,9 +49,12 @@ struct StudyDashboardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("All caught up!")
                         .font(.title3.weight(.semibold))
-                    Text("Nothing is due today. The forecast below shows what's coming.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    Text(
+                        hasForecast
+                            ? "Nothing is due today. The forecast below shows what's coming." : "Nothing is due today."
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -63,8 +73,10 @@ struct StudyDashboardView: View {
             statTile(
                 "Retention", snapshot.retention.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
             statTile(
-                "Today's Accuracy", snapshot.accuracyToday.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
-            statTile("Streak", "\(snapshot.streak)-day")
+                "Accuracy", snapshot.accuracyToday.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+            )
+            .help("How many of today's cards you got right")
+            statTile("Streak", snapshot.streak == 1 ? "1 day" : "\(snapshot.streak) days")
             statTile("Cards", "\(snapshot.totalCards)")
         }
     }
@@ -74,8 +86,12 @@ struct StudyDashboardView: View {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Text(value)
                 .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(highlight ? Color.accentColor : Color.primary)
         }
         .padding(12)
@@ -91,7 +107,7 @@ struct StudyDashboardView: View {
     private var decksSection: some View {
         if !snapshot.decks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Due by Deck")
+                Text(snapshot.scope == .allMaps ? "Due by Map" : "Due by Deck")
                     .font(.headline)
                 ForEach(snapshot.decks) { deck in
                     HStack {
@@ -117,33 +133,45 @@ struct StudyDashboardView: View {
         }
     }
 
+    private var hasForecast: Bool { snapshot.forecast.contains { $0 > 0 } }
+
     private var forecastSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("30-Day Forecast")
                 .font(.headline)
-            Chart {
-                ForEach(Array(snapshot.forecast.enumerated()), id: \.offset) { day, count in
-                    BarMark(
-                        x: .value("Day", day),
-                        y: .value("Cards", count)
-                    )
-                    .foregroundStyle(Color.accentColor.gradient)
-                }
+            if hasForecast {
+                forecastChart
+            } else {
+                Text("No reviews coming up yet. Study a saved map and its next reviews show here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            .chartXAxis {
-                AxisMarks(values: [0, 7, 14, 21, 29]) { value in
-                    AxisGridLine()
-                    AxisValueLabel {
-                        if let day = value.as(Int.self) {
-                            Text(day == 0 ? "Today" : "+\(day)d")
-                        }
-                    }
-                }
-            }
-            .frame(height: 160)
         }
         .accessibilityLabel(
             "30 day forecast: \(snapshot.forecast.reduce(0, +)) reviews coming up, \(snapshot.dueToday) due today.")
+    }
+
+    private var forecastChart: some View {
+        Chart {
+            ForEach(Array(snapshot.forecast.enumerated()), id: \.offset) { day, count in
+                BarMark(
+                    x: .value("Day", day),
+                    y: .value("Cards", count)
+                )
+                .foregroundStyle(Color.accentColor.gradient)
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: [0, 7, 14, 21, 29]) { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let day = value.as(Int.self) {
+                        Text(day == 0 ? "Today" : "+\(day)d")
+                    }
+                }
+            }
+        }
+        .frame(height: 160)
     }
 
     private var heatmapSection: some View {
@@ -231,7 +259,8 @@ struct HeatmapCalendar: View {
                         if index < counts.count {
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(intensity(counts[index]))
-                                .frame(width: 14, height: 14)
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(maxWidth: 20)
                         }
                     }
                 }

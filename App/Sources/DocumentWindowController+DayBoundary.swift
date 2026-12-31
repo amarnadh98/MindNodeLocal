@@ -29,8 +29,13 @@ extension DocumentWindowController {
     /// agree with the clock again. A full build (not the incremental
     /// path) is deliberate — no command dirties the nodes whose labels
     /// change.
-    @objc private func dayBoundaryDidChange(_ notification: Notification) {
-        guard canvas.scene != nil else { return }
-        updateScene(preserveCamera: true)
+    ///
+    /// Not isolated: the system posts the day and clock changes on a
+    /// background thread, where a main-actor method would trap.
+    @objc nonisolated private func dayBoundaryDidChange(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            guard let self, canvas.scene != nil else { return }
+            updateScene(preserveCamera: true)
+        }
     }
 }

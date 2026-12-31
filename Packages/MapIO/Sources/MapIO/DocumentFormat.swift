@@ -91,6 +91,13 @@ public enum DocumentFormats {
         extensions: ["mindnode"],
         capability: .importOnly)
 
+    public static let excalidraw = DocumentFormat(
+        id: "excalidraw",
+        displayName: "Excalidraw",
+        utTypeIdentifier: "com.excalidraw.excalidraw",
+        extensions: ["excalidraw"],
+        capability: .both)
+
     // The export-only graphic formats the M5 export sheet offers
     // (SPEC §5.17). Their bytes come from the SceneExport module, not
     // `DocumentIO` — the registry entry carries the panel metadata.
@@ -132,7 +139,7 @@ public enum DocumentFormats {
     /// Registry order: native first, then P0 exchange formats, then P1,
     /// then the graphic export targets.
     public static let all: [DocumentFormat] = [
-        arbor, opml, markdown, plainText, freemind, xmind, mindnode,
+        arbor, opml, markdown, plainText, freemind, xmind, mindnode, excalidraw,
         pdf, png, jpeg, heic, svg,
     ]
 

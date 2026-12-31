@@ -185,6 +185,9 @@ extension MapCommand {
         case .setBoundaries:
             return .setBoundaries(model.boundaries)
 
+        case .setDrawings(_, let name):
+            return .setDrawings(model.drawings, name: name)
+
         case .setSummaries:
             return .setSummaries(model.summaries)
 

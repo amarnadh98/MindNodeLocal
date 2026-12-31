@@ -1,4 +1,5 @@
 import Foundation
+import MapCore
 import MapLayout
 
 /// App-level (not per-document) preferences (F-STY-6, F-LAY-12): the
@@ -75,6 +76,21 @@ enum DocumentPreferences {
 
     /// SPEC §6.3: the contextual floating bar can be disabled; the
     /// inspector's Canvas pane writes this key.
+    /// The look new maps start with (ADR-0050): boxes until the user
+    /// picks another in Settings ▸ General. "theme" = the theme's mix.
+    static let drawingToolsKey = "arbor.showsDrawingTools"
+    /// The floating drawing palette (ADR-0049), on until hidden.
+    static var drawingToolsVisible: Bool {
+        get { (UserDefaults.standard.object(forKey: drawingToolsKey) as? Bool) ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: drawingToolsKey) }
+    }
+
+    static let newMapNodeLookKey = "arbor.newMapNodeLook"
+    static var newMapNodeLook: NodeLook? {
+        guard let raw = UserDefaults.standard.string(forKey: newMapNodeLookKey) else { return .boxes }
+        return NodeLook(rawValue: raw)
+    }
+
     static let contextualBarKey = "arbor.showsContextualBar"
 
     /// The spacing preset index: 0 narrow, 1 default, 2 wide. Custom

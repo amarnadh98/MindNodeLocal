@@ -77,6 +77,11 @@ extension DocumentWindowController {
         case #selector(toggleInspectorAction(_:)):
             menuItem.state = inspector.isVisible ? .on : .off
             return true
+        case #selector(toggleNodeShapeAction(_:)):
+            return !shapeTargets.isEmpty
+        case #selector(setNodeLookAction(_:)):
+            menuItem.state = Self.nodeLookChoices[safe: menuItem.tag]?.look == nodeLook ? .on : .off
+            return store != nil
         case #selector(applyShapeAction(_:)):
             return !canvas.isEditing && !canvas.selection.isEmpty
         case #selector(resetStyleAction(_:)):

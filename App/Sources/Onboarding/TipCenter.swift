@@ -75,6 +75,8 @@ enum TipCenter {
 @MainActor
 final class TipBannerView: NSView {
     static let height: CGFloat = 40
+    /// Long enough to read it twice; the map is under it.
+    static let readingTime: Duration = .seconds(12)
     var onDismiss: (() -> Void)?
 
     private let tip: TipCenter.Tip
@@ -103,6 +105,10 @@ final class TipBannerView: NSView {
         addSubview(button)
 
         translatesAutoresizingMaskIntoConstraints = false
+        // Hug the message: the strip is only as wide as what it says.
+        let hug = button.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10)
+        hug.priority = .defaultHigh
+        hug.isActive = true
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -117,6 +123,17 @@ final class TipBannerView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Goes away by itself after `time`, for good: it has been read. It
+    /// waits for the button while VoiceOver is on, which reads at its own pace.
+    func leave(after time: Duration = TipBannerView.readingTime) {
+        guard !NSWorkspace.shared.isVoiceOverEnabled else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: time)
+            guard let self, self.superview != nil else { return }
+            self.dismissAction(nil)
+        }
+    }
 
     @objc private func dismissAction(_ sender: Any?) {
         guard !didDismiss else { return }

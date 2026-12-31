@@ -2,7 +2,10 @@
 APP_DISPLAY_NAME = Arbor
 PRODUCT_NAME = Arbor
 BUNDLE_ID_PREFIX = com.example
-PRODUCT_BUNDLE_IDENTIFIER = com.example.arbor
+// Debug builds and the tests they host keep their settings and files apart
+// from the installed app's.
+BUNDLE_ID_PREFIX[config=Debug] = com.example.dev
+PRODUCT_BUNDLE_IDENTIFIER = $(BUNDLE_ID_PREFIX).arbor
 DOCUMENT_TYPE_UTI = com.arbor.map
 DOCUMENT_EXTENSION = arbor
 THEME_UTI = com.arbor.theme

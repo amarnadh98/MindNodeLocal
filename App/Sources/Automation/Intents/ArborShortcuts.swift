@@ -21,7 +21,7 @@ struct ArborShortcuts: AppShortcutsProvider {
                 "Ask \(AppShortcutPhraseToken.applicationName) for due cards",
             ],
             shortTitle: "Due Cards",
-            systemImageName: "rectangle.stack.badge.clock"
+            systemImageName: "rectangle.stack"
         )
         AppShortcut(
             intent: StartStudySessionIntent(),

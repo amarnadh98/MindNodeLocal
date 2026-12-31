@@ -19,6 +19,7 @@ import QuartzCore
 /// fresh layers at full opacity.
 @MainActor
 public final class CanvasOverlays {
+    let dragHint = DragHintView()
     /// SPEC F-FOC-1: everything outside the focus set dims to 15%.
     public static let dimmedOpacity: Float = 0.15
     static let matchRingName = "arbor-find-ring"
@@ -99,19 +100,19 @@ public final class CanvasOverlays {
         clearFindHighlights()
         currentHighlightID = currentID
         guard let scene = canvas.scene else { return }
-        let host = canvas.layerTree.root
+        let host = canvas.layerTree.content
         let camera = canvas.camera
         for id in matchIDs.sorted() {
-            guard let node = scene.nodes[id] else { continue }
-            let ring = makeRing(node: node, camera: camera, name: Self.matchRingName)
+            guard let path = Self.ringPath(of: id, in: scene) else { continue }
+            let ring = makeRing(path, camera: camera, name: Self.matchRingName)
             ring.strokeColor = NSColor.systemYellow.withAlphaComponent(0.85).cgColor
             ring.lineWidth = 2.5 / camera.scale
             ring.zPosition = 2.5
             host.addSublayer(ring)
             matchRings[id] = ring
         }
-        if let currentID, let node = scene.nodes[currentID] {
-            let ring = makeRing(node: node, camera: camera, name: Self.currentRingName)
+        if let currentID, let path = Self.ringPath(of: currentID, in: scene) {
+            let ring = makeRing(path, camera: camera, name: Self.currentRingName)
             ring.strokeColor = NSColor.controlAccentColor.cgColor
             ring.lineWidth = 3.5 / camera.scale
             ring.zPosition = 2.6
@@ -143,11 +144,11 @@ public final class CanvasOverlays {
         clearDropHighlight()
         guard let id, let node = canvas.scene?.nodes[id] else { return }
         let camera = canvas.camera
-        let ring = makeRing(node: node, camera: camera, name: "arbor-drop-ring")
+        let ring = makeRing(CanvasLayerTree.ringPath(node: node), camera: camera, name: "arbor-drop-ring")
         ring.strokeColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
         ring.lineWidth = 3 / camera.scale
         ring.zPosition = 2.7
-        canvas.layerTree.root.addSublayer(ring)
+        canvas.layerTree.content.addSublayer(ring)
         dropRing = ring
         dropHighlightID = id
     }
@@ -173,8 +174,8 @@ public final class CanvasOverlays {
         }
         var droppedMatchIDs: [String] = []
         for (id, ring) in matchRings {
-            if let node = scene.nodes[id] {
-                ring.path = CanvasLayerTree.ringPath(node: node)
+            if let path = Self.ringPath(of: id, in: scene) {
+                ring.path = path
             } else {
                 droppedMatchIDs.append(id)
                 ring.removeFromSuperlayer()
@@ -184,8 +185,8 @@ public final class CanvasOverlays {
             matchRings.removeValue(forKey: id)
         }
         if let currentID = currentHighlightID {
-            if let node = scene.nodes[currentID], let ring = currentRing {
-                ring.path = CanvasLayerTree.ringPath(node: node)
+            if let path = Self.ringPath(of: currentID, in: scene), let ring = currentRing {
+                ring.path = path
             } else {
                 currentRing?.removeFromSuperlayer()
                 currentRing = nil
@@ -249,11 +250,20 @@ public final class CanvasOverlays {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    private func makeRing(node: SceneNode, camera: Camera, name: String) -> CAShapeLayer {
+    /// Around a node, a drawing, or the words on a line.
+    private static func ringPath(of id: String, in scene: CanvasScene) -> CGPath? {
+        if let node = scene.nodes[id] { return CanvasLayerTree.ringPath(node: node) }
+        guard let drawing = scene.drawings.first(where: { $0.element.id == id }) else { return nil }
+        let frame = drawing.route == nil ? drawing.frame : drawing.labelBox ?? drawing.frame
+        return CGPath(
+            roundedRect: frame.insetBy(dx: -6, dy: -6), cornerWidth: 10, cornerHeight: 10, transform: nil)
+    }
+
+    private func makeRing(_ path: CGPath, camera: Camera, name: String) -> CAShapeLayer {
         let ring = CAShapeLayer()
         ring.name = name
         ring.fillColor = nil
-        ring.path = CanvasLayerTree.ringPath(node: node)
+        ring.path = path
         ring.transform = CanvasLayerTree.modelSpaceTransform(for: camera)
         return ring
     }

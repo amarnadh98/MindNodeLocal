@@ -26,7 +26,12 @@ final class MediaAssetStore {
 
     /// The thumbnail for `asset`, or nil when still decoding/absent —
     /// nil is the renderer's placeholder state, not an error.
-    func thumbnail(named asset: String, fetch: () -> Data?) -> CGImage? {
+    /// `longEdge`: how sharp it has to be, in pixels (a diagram's pictures
+    /// are shown larger than a node's).
+    func thumbnail(
+        named name: String, longEdge: CGFloat = mediaThumbnailLongEdge, fetch: () -> Data?
+    ) -> CGImage? {
+        let asset = longEdge == mediaThumbnailLongEdge ? name : "\(name)@\(Int(longEdge))"
         if let cached = thumbnails[asset] {
             return cached
         }
@@ -34,7 +39,7 @@ final class MediaAssetStore {
         guard let data = fetch() else { return nil }
         pending.insert(asset)
         Task.detached(priority: .userInitiated) { [weak self] in
-            let decoded = Self.decode(data)
+            let decoded = Self.decode(data, longEdge: longEdge)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.pending.remove(asset)
@@ -51,14 +56,36 @@ final class MediaAssetStore {
     /// One asset's decoded bytes, downscaled to the thumbnail edge via
     /// ImageIO's kCGImageSourceThumbnailMaxPixelSize (no AppKit on
     /// this path). Off the main actor by construction.
-    nonisolated private static func decode(_ data: Data) -> CGImage? {
+    nonisolated static func decode(_ data: Data, longEdge: CGFloat) -> CGImage? {
+        if isVector(data) { return drawVector(data, longEdge: longEdge) }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(mediaThumbnailLongEdge),
+            kCGImageSourceThumbnailMaxPixelSize: Int(longEdge),
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// SVG, which ImageIO does not read but AppKit draws at any size.
+    nonisolated static func isVector(_ data: Data) -> Bool { data.range(of: Data("<svg".utf8)) != nil }
+
+    nonisolated private static func drawVector(_ data: Data, longEdge: CGFloat) -> CGImage? {
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = longEdge / max(image.size.width, image.size.height)
+        let size = CGSize(
+            width: max(image.size.width * scale, 1).rounded(), height: max(image.size.height * scale, 1).rounded())
+        guard
+            let context = CGContext(
+                data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: CGRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
     }
 
     /// The store for the document's LONG-edge import downscale
@@ -164,14 +191,15 @@ enum SFSymbolGlyphCache {
         "arrow.right", "arrow.left", "arrow.up", "arrow.down", "arrow.triangle.2.circlepath",
         "clock", "alarm", "calendar", "hourglass", "bell", "timer", "airplane", "car",
         "bicycle", "figure.walk", "heart", "hand.thumbsup", "hand.thumbsdown", "face.smiling",
-        "face.crying", "person", "person.2", "trophy", "medal", "rosette", "target",
-        "chart.bar", "chart.pie", "chart.line.uptrend.xy", "chart.line.downtrend.xy",
+        "person", "person.2", "trophy", "medal", "rosette", "target",
+        "chart.bar", "chart.pie", "chart.line.uptrend.xyaxis", "chart.line.downtrend.xyaxis",
         "gauge", "scalemass", "keyboard", "desktopcomputer", "laptopcomputer", "iphone",
-        "battery", "wifi", "antenna", "gear", "wrench", "hammer", "screwdriver", "paintbrush",
-        "gift", "cart", "creditcard", "dollarsign", "creditcard", "banknote", "house",
+        "battery.100percent", "wifi", "antenna.radiowaves.left.and.right", "gear", "wrench", "hammer", "screwdriver",
+        "paintbrush",
+        "gift", "cart", "creditcard", "dollarsign", "banknote", "house",
         "building", "map", "mappin", "location", "globe", "paperplane", "envelope",
         "phone", "message", "bubble.left", "quote.opening", "key", "lock",
-        "shield", "eye", "ear", "brain", "atom", "flask", "dna", "microbe", "pill",
+        "shield", "eye", "ear", "brain", "atom", "flask", "testtube.2", "microbe", "pill",
         "stethoscope", "bandage", "cup.and.saucer", "fork.knife", "carrot", "birthday.cake",
     ]
 }

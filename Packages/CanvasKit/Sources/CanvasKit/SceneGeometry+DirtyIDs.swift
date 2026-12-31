@@ -82,7 +82,9 @@ extension SceneGeometry {
             // `addChild` its command carries, which dirties on its own.
             .addConnection, .removeConnection, .editConnection,
             .addBoundary, .removeBoundary, .editBoundary,
-            .addSummary, .removeSummary:
+            .addSummary, .removeSummary,
+            // Drawings follow node frames, never the other way round.
+            .setDrawings:
             // The layout frames don't move; offsets apply after layout,
             // and the list replacements are not layout inputs.
             return []

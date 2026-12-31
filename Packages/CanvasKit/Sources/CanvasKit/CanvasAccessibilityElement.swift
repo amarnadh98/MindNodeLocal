@@ -16,8 +16,9 @@ import MapRender
 /// value describes the subtree ("3 children, collapsed" / "1 child,
 /// expanded" / "leaf", then the decoration text: task state and
 /// progress, tag names, note/link presence and — F-TSK-3 — the due date
-/// and priority). Selection, disclosure and custom actions are set at
-/// build time and refreshed when the scene or selection changes; the frame is
+/// and priority). Disclosure and custom actions are set at build time and
+/// refreshed when the scene changes; the selection is the canvas's own, read
+/// and set through this row; the frame is
 /// computed live from the canvas's camera and window so it stays correct
 /// through pan and zoom without any invalidation traffic.
 ///
@@ -48,13 +49,12 @@ final class CanvasAccessibilityElement: NSAccessibilityElement {
 
     // MARK: static attributes (set at build time)
 
-    /// Label, value, disclosure, selection and the custom actions for
-    /// this row. `model` is the source model the scene was built from
+    /// Label, value, disclosure and the custom actions for this row. `model` is the source model the scene was built from
     /// (nil falls back to scene-only knowledge: a node without children
     /// in the scene reads as a leaf).
     @MainActor
     func configure(
-        node: SceneNode, model: MapModel?, hooks: CanvasAccessibility, isSelected: Bool
+        node: SceneNode, model: MapModel?, hooks: CanvasAccessibility
     ) {
         let text = node.title.text.trimmingCharacters(in: .whitespacesAndNewlines)
         setAccessibilityLabel(text.isEmpty ? "Empty node" : text)
@@ -63,7 +63,6 @@ final class CanvasAccessibilityElement: NSAccessibilityElement {
                 nodeID: nodeID, model: model, taskText: hooks.taskProgressText?(nodeID),
                 decorations: node.decorations,
                 relationText: hooks.relationValueText?(nodeID)))
-        setAccessibilitySelected(isSelected)
         let folded = model?.nodes[nodeID]?.folded ?? false
         setAccessibilityDisclosed(!folded)
         setAccessibilityCustomActions(
@@ -195,7 +194,42 @@ final class CanvasAccessibilityElement: NSAccessibilityElement {
         return actions
     }
 
+    /// The node's context menu, for whoever has no pointer.
+    override func accessibilityPerformShowMenu() -> Bool {
+        let (canvas, id) = (canvas, nodeID)
+        return MainActor.assumeIsolated {
+            guard let canvas, let frame = canvas.scene?.nodes[id]?.frame else { return false }
+            canvas.showContextMenu(
+                at: canvas.camera.screenPoint(for: CGPoint(x: frame.midX, y: frame.midY)))
+            return true
+        }
+    }
+
     // MARK: live attributes
+
+    override func isAccessibilitySelected() -> Bool {
+        let (canvas, id) = (canvas, nodeID)
+        return MainActor.assumeIsolated { canvas?.selection.contains(id) ?? false }
+    }
+
+    /// VoiceOver, Voice Control and other assistive apps select a node here.
+    override func setAccessibilitySelected(_ selected: Bool) {
+        let (canvas, id) = (canvas, nodeID)
+        MainActor.assumeIsolated {
+            guard let canvas, canvas.selection.contains(id) != selected else { return }
+            if selected, canvas.pendingConnectionSource != nil {
+                canvas.completeConnectionMode(with: id)
+                return
+            }
+            if selected { canvas.board.select([]) }
+            canvas.setSelection(selected ? [id] : canvas.selection.subtracting([id]))
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        setAccessibilitySelected(true)
+        return canvas != nil
+    }
 
     /// The row's frame in the canvas's view space — the camera math
     /// alone, testable headlessly. `accessibilityFrame()` converts this

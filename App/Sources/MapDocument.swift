@@ -57,8 +57,11 @@ final class MapDocument: NSDocument {
         // F-STY-6: new documents start in the Settings ▸ General
         // default theme; Paper stays implicit (no stored selection).
         let themeID = ThemeCatalog.defaultThemeID
-        if themeID != BuiltInThemes.defaultID {
-            model.theme = ThemeSelection(id: themeID)
+        // ADR-0050: and in one node look, so a new map never mixes boxes
+        // and bare lines on its own.
+        let overrides = DocumentPreferences.newMapNodeLook.map { ThemePatch(nodeLook: $0) }
+        if themeID != BuiltInThemes.defaultID || overrides != nil {
+            model.theme = ThemeSelection(id: themeID, overrides: overrides)
         }
         return model
     }
@@ -77,8 +80,10 @@ final class MapDocument: NSDocument {
             format.canImport, format.id != DocumentFormats.arbor.id
         {
             let model = try DocumentImporter.importModel(at: url)
+            let pictures = DocumentImporter.pictures(at: url, format: format)
             MainActor.assumeIsolated {
                 adoptImportedModel(model)
+                addPictures(pictures)
                 // A foreign import is an untitled document in editing
                 // state, not a "read" of the source file: drop the URL,
                 // restore the native type, and mark edited. The name set
@@ -94,10 +99,26 @@ final class MapDocument: NSDocument {
         try super.read(from: url, ofType: typeName)
     }
 
+    override func restoreWindow(
+        withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
+        completionHandler: @escaping (NSWindow?, (any Error)?) -> Void
+    ) {
+        super.restoreWindow(withIdentifier: identifier, state: state) { window, error in
+            completionHandler(window, error)
+            // The window gets its restored size after this returns.
+            Task { @MainActor in
+                (window?.windowController as? DocumentWindowController)?.windowWasRestored()
+            }
+        }
+    }
+
     /// Set for documents that came in through a foreign-format import
     /// (read override or Import panel): F-EDT-14's root-derived name
     /// shows until the first save.
     var importedUntitled = false
+
+    /// File ▸ New Diagram: opens blank, with no placeholder idea.
+    var startsAsDiagram = false
 
     /// Adopts an imported (foreign-format) model: replaces the store,
     /// refreshes the package meta to the imported document's id, and
@@ -182,6 +203,9 @@ final class MapDocument: NSDocument {
         // model is read, so a save or autosave never writes a note that
         // is one keystroke behind.
         flushOpenNoteEditors()
+        // The same for words on the canvas, but only when asked to save: a
+        // timed autosave must not end the typing.
+        if !isAutosavingSave { commitTyping() }
         let model = store.model
         // Every save (autosave included) ends the open typing session, so
         // further typing on the same node closes a fresh undo group and
@@ -241,13 +265,23 @@ final class MapDocument: NSDocument {
         }
     }
 
+    override func canClose(
+        withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        finishTyping()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+    }
+
     override func writeSafely(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
     ) throws {
         currentSaveOperation = saveOperation
         defer { currentSaveOperation = nil }
         try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
-        // F-LIB-3: the library coordinator reindexes this package.
+        // F-LIB-3: the library coordinator reindexes this package. A draft
+        // the system keeps for an unsaved map is not a map in the library.
+        guard saveOperation != .autosaveElsewhereOperation else { return }
         NotificationCenter.default.post(
             name: MapDocument.didSaveNotification,
             object: self,
@@ -465,6 +499,11 @@ final class MapDocument: NSDocument {
         }
         guard let root = packageWrapper else { return "" }
         return ArborPackage.addAsset(data, ext: ext, in: root)
+    }
+
+    /// Stores the files behind imported or pasted drawings.
+    func addPictures(_ files: [String: Data]) {
+        for (name, data) in files { _ = addAsset(data, ext: (name as NSString).pathExtension) }
     }
 
     /// One asset's bytes by filename (an in-memory wrapper hit), or

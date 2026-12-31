@@ -12,14 +12,18 @@ extension DocumentWindowController {
     /// `showWindow` — read-only state is fixed at open.
     func installReadOnlyBannerIfNeeded() {
         guard let text = (document as? MapDocument)?.readOnlyBannerText else { return }
-        guard readOnlyBanner == nil, let contentView = window?.contentView else { return }
-        let banner = ReadOnlyBannerView(labelText: text)
-        banner.frame = NSRect(
-            x: 0, y: contentView.bounds.maxY - ReadOnlyBannerView.height,
-            width: contentView.bounds.width, height: ReadOnlyBannerView.height)
-        banner.autoresizingMask = [.width, .minYMargin]
-        contentView.addSubview(banner)
-        readOnlyBanner = banner
+        guard readOnlyBanner == nil else { return }
+        readOnlyBanner = ReadOnlyBannerView(labelText: text)
+        relayoutBottomBars()
+    }
+
+    /// Across the top of whichever view is showing (both are flipped).
+    func layoutReadOnlyBanner() {
+        guard let banner = readOnlyBanner else { return }
+        let host = statusBarHost
+        if banner.superview !== host { host.addSubview(banner) }
+        banner.frame = NSRect(x: 0, y: 0, width: host.bounds.width, height: ReadOnlyBannerView.height)
+        banner.autoresizingMask = [.width, .maxYMargin]
     }
 
     /// After a revert (F-DOC-3's reload): the store was replaced behind
@@ -28,7 +32,7 @@ extension DocumentWindowController {
     func refreshAfterRevert() {
         updateScene(preserveCamera: true)
         canvas.pruneSelection()
-        outlineController.reloadPreservingSelection()
+        refreshOutline()
         window?.title = document?.displayName ?? window?.title ?? ""
     }
 

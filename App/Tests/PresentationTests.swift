@@ -209,6 +209,85 @@ struct PresentationTests {
         #expect(store.model.presentations?.first?.slides.isEmpty ?? true)
     }
 
+    // MARK: F-PRE-2 — the sidebar's own words
+
+    private func textViews<Found: NSView>(_ type: Found.Type, in view: NSView) -> [Found] {
+        ((view as? Found).map { [$0] } ?? []) + view.subviews.flatMap { textViews(type, in: $0) }
+    }
+
+    @Test func typedNotesStayAndLandOnTheirOwnSlide() async throws {
+        let document = try openShownDocument(Self.presentationModel(docID: "slide-notes-doc"))
+        defer { document.close() }
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        controller.window?.setContentSize(NSSize(width: 1100, height: 760))
+        controller.toggleSlidesSidebarAction(nil)
+        controller.addSlideForSidebar()
+        controller.addSlideForSidebar()
+        let ids = try #require(document.model.presentations?.first).slides.map(\.id)
+        controller.selectSidebarSlide(0)
+        try await Task.sleep(for: .milliseconds(300))
+        let pane = try #require(controller.inspector.slidesItem?.viewController.view)
+        pane.layoutSubtreeIfNeeded()
+        let editor = try #require(textViews(NSTextView.self, in: pane).first { !$0.isFieldEditor })
+        editor.insertText("Say hello", replacementRange: NSRange(location: 0, length: 0))
+        // Another change redraws the panel; what was typed stays.
+        controller.refreshSlidesSidebar()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(editor.string == "Say hello")
+        // Straight on to the next slide, without saving.
+        controller.selectSidebarSlide(1)
+        try await Task.sleep(for: .milliseconds(1_500))
+        let slides = try #require(document.model.presentations?.first).slides
+        #expect(slides.map(\.id) == ids)
+        #expect(slides[0].notes == "Say hello" && slides[1].notes == "")
+    }
+
+    @Test func theSlidesPanelFitsAShortWindow() async throws {
+        let document = try openShownDocument(Self.presentationModel(docID: "short-window-doc"))
+        defer { document.close() }
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        controller.window?.setContentSize(NSSize(width: 1100, height: 370))
+        controller.toggleSlidesSidebarAction(nil)
+        controller.addSlideForSidebar()
+        try await Task.sleep(for: .milliseconds(400))
+        let window = try #require(controller.window)
+        let pane = try #require(controller.inspector.slidesItem?.viewController.view)
+        pane.layoutSubtreeIfNeeded()
+        let deckName = try #require(document.model.presentations?.first?.name)
+        let name = try #require(
+            textViews(NSTextField.self, in: pane).first { $0.isEditable && $0.stringValue == deckName })
+        let frame = name.convert(name.bounds, to: nil)
+        #expect(frame.maxY < window.contentLayoutRect.maxY, "clear of the title bar")
+    }
+
+    @Test func aMapHoldsSeveralPresentations() throws {
+        let document = try openShownDocument(Self.presentationModel(docID: "decks-doc"))
+        defer { document.close() }
+        let controller = try #require(document.windowControllers.first as? DocumentWindowController)
+        controller.toggleSlidesSidebarAction(nil)
+        controller.addSlideForSidebar()
+        let first = try #require(document.model.presentations?.first?.slides.first)
+        #expect(controller.slidesSidebarBox?.selectedSlide == 0)
+        controller.newPresentationDeck()
+        #expect(document.model.presentations?.count == 2 && controller.selectedSlidesDeck == 1)
+        // A late edit still finds its slide in the other presentation.
+        controller.renameSlideFromSidebar(first.id, "Intro")
+        #expect(document.model.presentations?.first?.slides.first?.title == "Intro")
+        controller.deletePresentationDeck()
+        #expect(document.model.presentations?.count == 1 && controller.selectedSlidesDeck == 0)
+        controller.canvas.setSelection(["b"])
+        controller.updateSlideFromSidebar(0)
+        let updated = try #require(document.model.presentations?.first?.slides.first)
+        #expect(updated.id == first.id && updated.title == "Intro" && updated.focus == ["b"])
+    }
+
+    @Test func everyIconInThePickerExists() {
+        for name in SFSymbolGlyphCache.catalog {
+            #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
+        }
+        #expect(Set(SFSymbolGlyphCache.catalog).count == SFSymbolGlyphCache.catalog.count)
+    }
+
     // MARK: F-PRE-2/3 — reveal-children builds and the recorder
 
     @Test func revealChildrenOneByOneFillsTheBuildOrder() throws {

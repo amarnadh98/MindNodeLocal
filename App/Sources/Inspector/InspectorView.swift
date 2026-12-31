@@ -19,6 +19,7 @@ struct InspectorView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .accessibilityLabel("Inspector pane")
@@ -152,15 +153,11 @@ struct InspectorLayoutTab: View {
                 OverrideDot()
             }
             Spacer()
-            Stepper(
-                value: Binding(
-                    get: { current ?? presetValue },
-                    set: { set($0) }),
-                in: 2...120
-            ) {
-                Text(String(format: "%.0f pt", current ?? presetValue))
-                    .frame(width: 64, alignment: .trailing)
-            }
+            NumberStepper(
+                text: String(format: "%.0f pt", current ?? presetValue),
+                value: Binding(get: { current ?? presetValue }, set: { set($0) }),
+                range: 2...120
+            )
             .accessibilityLabel(title)
             if current != nil {
                 Button("Reset", action: reset)
@@ -204,6 +201,21 @@ struct InspectorThemeTab: View {
                     }
                 }
                 .accessibilityLabel("Theme picker, \(BuiltInThemes.all.count) built-in themes")
+            }
+
+            Section("Nodes") {
+                Picker(
+                    "Look",
+                    selection: Binding(
+                        get: { model.nodeLook },
+                        set: { model.onNodeLook?($0) })
+                ) {
+                    Text("Boxes").tag(NodeLook?.some(.boxes))
+                    Text("Lines").tag(NodeLook?.some(.lines))
+                    Text("Theme").tag(NodeLook?.none)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityHint("Draws every node in this map as a box or on a line")
             }
 
             Section("Branches") {

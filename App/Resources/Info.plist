@@ -96,6 +96,20 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>Excalidraw Drawing</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.excalidraw.excalidraw</string>
+			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).MapDocument</string>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>MindNode Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -151,7 +165,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
+	<string>ArborApplication</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
@@ -313,6 +327,23 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>xmind</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Excalidraw Drawing</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.excalidraw.excalidraw</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>excalidraw</string>
 				</array>
 			</dict>
 		</dict>

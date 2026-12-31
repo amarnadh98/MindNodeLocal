@@ -13,6 +13,7 @@ struct DocumentFormatTests {
             DocumentFormats.all.map(\.id)
                 == [
                     "arbor", "opml", "markdown", "plainText", "freemind", "xmind", "mindnode",
+                    "excalidraw",
                     "pdf", "png", "jpeg", "heic", "svg",
                 ])
         #expect(DocumentFormats.all.map(\.displayName).count == DocumentFormats.all.count)

@@ -26,6 +26,7 @@ final class LibraryCoordinator {
             ?? Self.openInMemoryIndex()
         service = LibraryService(database: database, bookmarkStore: bookmarkStore)
         Task {
+            await Self.dropDrafts(from: service.database)
             await service.startWatching(eventSource: FSEventsPackageEventSource())
         }
         observeDocumentSaves()
@@ -71,6 +72,15 @@ final class LibraryCoordinator {
         }
         windowController?.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Earlier versions listed the system's drafts of unsaved maps. Only
+    /// the listing goes; the files are left alone.
+    static func dropDrafts(from database: LibraryDatabase) async {
+        for entry in (try? await database.allEntries()) ?? []
+        where entry.path.contains("/Autosave Information/") {
+            await database.removePackage(at: URL(fileURLWithPath: entry.path))
+        }
     }
 
     /// F-LIB-3: every save of an open document reindexes that package

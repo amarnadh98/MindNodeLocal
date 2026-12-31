@@ -1,5 +1,13 @@
 import Foundation
 
+/// How every node below the root draws, map-wide (ADR-0050): all boxes,
+/// or all text on a branch-colored line. `nil` in `ThemePatch.nodeLook`
+/// keeps the theme's own per-level mix.
+public enum NodeLook: String, Codable, Sendable, CaseIterable {
+    case boxes
+    case lines
+}
+
 public struct ThemePatch: Codable, Sendable, Hashable {
     public var canvasColor: String?
     public var paletteColors: [String]?
@@ -10,17 +18,22 @@ public struct ThemePatch: Codable, Sendable, Hashable {
     /// takes the next palette color. New in formatVersion 4 (optional;
     /// v3 files decode with `nil`).
     public var rainbowBranches: Bool?
+    /// The map-wide Boxes/Lines choice (ADR-0050). New in formatVersion
+    /// 7 (optional; older files decode with `nil` and keep their look).
+    public var nodeLook: NodeLook?
 
     public init(
         canvasColor: String? = nil,
         paletteColors: [String]? = nil,
         baseFont: String? = nil,
-        rainbowBranches: Bool? = nil
+        rainbowBranches: Bool? = nil,
+        nodeLook: NodeLook? = nil
     ) {
         self.canvasColor = canvasColor
         self.paletteColors = paletteColors
         self.baseFont = baseFont
         self.rainbowBranches = rainbowBranches
+        self.nodeLook = nodeLook
     }
 }
 
@@ -286,6 +299,9 @@ public struct MapModel: Codable, Sendable, Hashable {
     /// files decode unchanged (nil = no restriction). Mutations go
     /// through `MapCommand.setAIPolicy`.
     public var ai: DocumentAIPolicy?
+    /// Free-form shapes, arrows, ink and text, back to front (ADR-0049).
+    /// Mutations go through `MapCommand.setDrawings`.
+    public var drawings: [DrawElement]?
 
     public init(
         formatVersion: Int = ArborFormat.formatVersion,
@@ -304,7 +320,8 @@ public struct MapModel: Codable, Sendable, Hashable {
         studySettings: StudySettings? = nil,
         view: ViewState? = nil,
         filters: [SavedFilter]? = nil,
-        ai: DocumentAIPolicy? = nil
+        ai: DocumentAIPolicy? = nil,
+        drawings: [DrawElement]? = nil
     ) {
         self.formatVersion = formatVersion
         self.docID = docID
@@ -323,6 +340,7 @@ public struct MapModel: Codable, Sendable, Hashable {
         self.view = view
         self.filters = filters
         self.ai = ai
+        self.drawings = drawings
     }
 
     public static func emptyDocument(docID: String = UUID().uuidString) -> MapModel {

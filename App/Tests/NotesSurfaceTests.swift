@@ -42,6 +42,52 @@ struct NotesSurfaceTests {
         controller.toggleNotesSidebarAction(nil)
     }
 
+    // MARK: panes keep the window
+
+    @Test func panesKeepTheWindowAndStandBesideTheMap() throws {
+        let (document, controller) = try Self.makeShownDocument()
+        defer {
+            DocumentPreferences.notesSidebarVisible = false
+            DocumentPreferences.inspectorVisible = false
+            document.close()
+        }
+        let window = try #require(controller.window)
+        window.setFrame(NSRect(x: 40, y: 80, width: 1100, height: 620), display: true)
+        let frame = window.frame
+        func settle() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        let canvas = controller.canvas
+        func place() -> CGFloat {
+            canvas.convert(canvas.camera.screenPoint(for: .zero), to: nil).x
+        }
+        let still = place()
+        controller.toggleSlidesSidebarAction(nil)
+        settle()
+        #expect(window.frame == frame)
+        #expect(abs(place() - still) < 1, "the map holds still")
+        #expect(canvas.convert(canvas.bounds, to: nil).minX >= SlidesSidebarController.width)
+        controller.toggleNotesSidebarAction(nil)
+        settle()
+        #expect(window.frame == frame)
+        controller.inspector.toggleVisibility()
+        settle()
+        #expect(window.frame == frame)
+        #expect(canvas.frame.width > 150 && canvas.frame.height > 400)
+        #expect((controller.inspector.inspectorItem?.viewController.view.frame.width ?? 0) >= 260)
+        let items = controller.inspector.splitController?.splitViewItems ?? []
+        #expect(items.count == 4 && items.first === controller.inspector.slidesItem)
+        #expect(items.last === controller.inspector.notesItem)
+        controller.inspector.toggleVisibility()
+        controller.toggleNotesSidebarAction(nil)
+        controller.toggleSlidesSidebarAction(nil)
+        settle()
+        #expect(window.frame == frame && !controller.inspector.hasSplit)
+        #expect(canvas.convert(canvas.bounds, to: nil).minX == 0)
+        #expect(abs(place() - still) < 1)
+    }
+
     // MARK: sidebar follows the selection
 
     @Test func notesSidebarFollowsSelectionAndPersistsVisibility() throws {
@@ -106,7 +152,7 @@ struct NotesSurfaceTests {
         #expect(!controller.inspector.isInstalled)
         #expect(controller.notesSidebar.isVisible)
         #expect(controller.window?.contentView !== controller.canvas)
-        #expect(controller.inspector.mainController?.view === controller.canvas)
+        #expect(controller.inspector.mainController?.view.subviews.first === controller.canvas)
 
         controller.toggleNotesSidebarAction(nil)
         #expect(controller.window?.contentView === controller.canvas, "no pane: plain canvas again")
