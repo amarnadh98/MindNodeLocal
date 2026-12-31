@@ -454,6 +454,22 @@ extension DrawingBoard {
 }
 
 extension DrawingBoard {
+    /// Shows the shape being typed in at the size its words need; nothing
+    /// is stored until they are committed.
+    func preview(_ typed: DrawElement) {
+        guard gesture == nil, let shown = current.first(where: { $0.id == typed.id }),
+            shown.y != typed.y || shown.height != typed.height
+        else { return }
+        working = elements.map { element in
+            guard element.id == typed.id else { return element }
+            var new = element
+            new.y = typed.y
+            new.height = typed.height
+            return new
+        }
+        refresh()
+    }
+
     /// Gives the selection the look of `source`, and what is drawn next.
     public func adoptLook(of source: DrawElement) {
         style = source.style

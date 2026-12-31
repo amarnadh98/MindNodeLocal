@@ -129,12 +129,14 @@ struct DrawingDocumentTests {
         try await Task.sleep(for: .milliseconds(50))
         canvas.camera.origin = CGPoint(x: 8_800, y: -200)
         func sees(_ id: String) -> Bool {
-            let view = canvas.camera.visibleRect(viewportSize: canvas.bounds.size)
+            let view = canvas.cameraDestination.visibleRect(viewportSize: canvas.bounds.size)
             return canvas.scene?.drawings.first { $0.element.id == id }.map { view.intersects($0.frame) } ?? false
         }
         #expect(sees("far") && !sees("near"))
         document.undoManager?.undo()
-        try await Task.sleep(for: .milliseconds(700))
+        // Where the view is headed: it glides there, and not at all while
+        // the display sleeps.
+        for _ in 0..<40 where !sees("near") { try await Task.sleep(for: .milliseconds(50)) }
         #expect(canvas.scene?.drawings.count == 1 && sees("near"))
     }
 

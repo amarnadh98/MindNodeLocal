@@ -58,6 +58,158 @@ struct DrawingLabelTests {
         #expect(harness.elements.count == 1 && harness.elements.first?.text == nil)
     }
 
+    /// Long words push the outline while they are typed, not when done.
+    @Test func aShapeGrowsAndShrinksWhileItIsTypedIn() throws {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        model.drawings = [
+            DrawElement(id: "a", kind: .rectangle, x: 100, y: 200, width: 140, height: 60),
+            DrawElement(id: "b", kind: .rectangle, x: 100, y: 500, width: 140, height: 60), link("k", "a", "b"),
+        ]
+        let harness = BoardHarness(model)
+        harness.view.camera = Camera(origin: .zero, scale: 1)
+        let board = harness.board
+        board.select(["a"])
+        board.editText(of: "a")
+        let editor = try #require(harness.view.subviews.compactMap { $0 as? DrawingTextView }.first)
+        func type(_ text: String) {
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        }
+        func shape() throws -> CGRect { try #require(board.placedDrawing("a")).frame }
+        let arrow = try #require(board.placedDrawing("k")).frame
+
+        let long = "Accepts orders, checks stock, takes the payment and tells the warehouse to ship"
+        type(long)
+        let grown = try shape()
+        #expect(grown.height > 100 && abs(grown.midY - 230) < 0.01)
+        #expect(grown.insetBy(dx: 0, dy: -2).contains(editor.frame), "the words stay inside")
+        #expect(try #require(board.placedDrawing("k")).frame.minY > arrow.minY, "its arrow follows")
+        #expect(harness.commands.isEmpty)
+
+        // A new size for the words, mid-typing, is allowed for too.
+        board.restyle { $0.fontSize *= 1.5 }
+        let bigger = try shape()
+        #expect(bigger.height > grown.height)
+        board.restyle { $0.fontSize /= 1.5 }
+
+        type("Orders")
+        #expect(try shape().height == 60, "and shrinks back")
+        type(long)
+        harness.commands = []
+        board.commitText()
+        #expect(try shape() == grown && harness.elements[0].frame == grown, "no jump at the end")
+        #expect(harness.commands.count == 1)
+    }
+
+    /// The words break into the same lines while typed as once drawn, so
+    /// none is cut off and none jumps, in every face and at every zoom.
+    @Test(arguments: [DrawStyle.Font.hand, .sans, .serif, .mono])
+    func typedLinesBreakWhereTheDrawnOnesDo(font: DrawStyle.Font) throws {
+        let texts = [
+            "Accepts orders, checks stock, takes the payment and tells the warehouse to ship",
+            "API gateway\nrate limits, authentication and request logging", "Internationalisation service",
+        ]
+        for kind in [DrawElement.Kind.rectangle, .ellipse, .diamond] {
+            for (index, text) in texts.enumerated() {
+                for width in stride(from: 120.0, through: 220, by: 7) {
+                    var model = MapModel(theme: ThemeSelection(id: "paper"))
+                    var style = DrawStyle()
+                    style.font = font
+                    model.drawings = [
+                        DrawElement(id: "a", kind: kind, x: 100, y: 200, width: width, height: 60, style: style)
+                    ]
+                    let harness = BoardHarness(model)
+                    let zoom = [0.5, 1, 1.37, 2][Int(width) % 4]
+                    harness.view.camera = Camera(origin: .zero, scale: zoom)
+                    harness.board.editText(of: "a")
+                    let editor = try #require(harness.view.subviews.compactMap { $0 as? DrawingTextView }.first)
+                    editor.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+                    let typed = lines(of: editor)
+                    let fits = editor.bounds.height
+                    let top = harness.view.camera.modelPoint(for: editor.frame.origin).y
+                    harness.board.commitText()
+                    let placed = try #require(harness.board.placed.first)
+                    let inked = SketchText.lines(placed, color: CGColor(gray: 0, alpha: 1))
+                    let drawn = inked.map { $0.text.trimmingCharacters(in: .whitespaces) }
+                    let hop = zip(typed.baselines, inked).map { abs(top + $0 - $1.origin.y) }.max() ?? 0
+                    #expect(hop <= 1, "jumps by \(hop): \(font) \(kind) \(index) \(width) zoom \(zoom)")
+                    #expect(typed.words == drawn, "\(font) \(kind) text \(index) width \(width) zoom \(zoom)")
+                    #expect(typed.height <= fits + 1, "cut off: \(font) \(kind) \(index) \(width) zoom \(zoom)")
+                }
+            }
+        }
+    }
+
+    /// A box that grew for its words passes on its width, not that height;
+    /// one made tall by hand is copied as it is.
+    @Test func aLinkedShapeIsNotAsTallAsItsSourcesWords() throws {
+        for (height, text) in [(60.0, "Accepts orders, checks stock and tells the warehouse to ship"), (300, "Queue")] {
+            for side in DrawingBoard.Side.allCases {
+                var source = DrawElement(
+                    id: "a", kind: .rectangle, x: 400, y: 300, width: 140, height: height, text: text)
+                SketchText.fit(&source)
+                var model = MapModel(theme: ThemeSelection(id: "paper"))
+                model.drawings = [source]
+                let harness = BoardHarness(model)
+                harness.board.select(["a"])
+                harness.board.addLinked(side)
+                let next = try #require(harness.elements.first { $0.id != "a" && $0.kind == .rectangle }).frame
+                #expect(next.width == 140 && next.height == (height == 60 ? 80 : 300))
+                switch side {
+                case .left, .right: #expect(abs(next.midY - source.frame.midY) < 0.01)
+                case .below: #expect(abs(next.minY - source.frame.maxY - 90) < 0.01)
+                case .above: #expect(abs(source.frame.minY - next.maxY - 90) < 0.01)
+                }
+            }
+        }
+    }
+
+    /// The typing box covers the drawn words' box, turned or not, while the
+    /// camera is anywhere.
+    @Test(arguments: [0, 0.6, -2.0], [0.5, 1, 2.5])
+    func theTypingBoxCoversTheWords(angle: Double, zoom: Double) throws {
+        var model = MapModel(theme: ThemeSelection(id: "paper"))
+        var shape = DrawElement(id: "a", kind: .rectangle, x: 100, y: 200, width: 200, height: 80, text: "Orders API")
+        shape.angle = angle == 0 ? nil : angle
+        model.drawings = [shape]
+        let harness = BoardHarness(model)
+        harness.view.camera = Camera(origin: CGPoint(x: 30, y: 40), scale: zoom)
+        let words = SketchText.box(for: shape)
+        harness.board.editText(of: "a")
+        let editor = try #require(harness.view.subviews.compactMap { $0 as? DrawingTextView }.first)
+        func check() {
+            for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)] {
+                let model = CGPoint(x: words.minX + corner.x * words.width, y: words.minY + corner.y * words.height)
+                let wanted = harness.view.camera.screenPoint(for: model.applying(shape.turn))
+                let shown = editor.convert(
+                    CGPoint(x: corner.x * editor.bounds.width, y: corner.y * editor.bounds.height), to: harness.view)
+                #expect(hypot(wanted.x - shown.x, wanted.y - shown.y) <= 5 * harness.view.camera.scale)
+            }
+        }
+        check()
+        harness.view.camera = Camera(origin: CGPoint(x: -20, y: 10), scale: zoom * 1.5)
+        harness.view.panByScreen(dx: 5, dy: 5)
+        check()
+    }
+
+    private func lines(of editor: NSTextView) -> (words: [String], baselines: [CGFloat], height: CGFloat) {
+        guard let layout = editor.textLayoutManager, let content = layout.textContentManager else {
+            return ([], [], 0)
+        }
+        layout.ensureLayout(for: content.documentRange)
+        var words: [String] = []
+        var baselines: [CGFloat] = []
+        layout.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            for line in fragment.textLineFragments {
+                let text = line.attributedString.string as NSString
+                baselines.append(
+                    fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + line.glyphOrigin.y)
+                words.append(text.substring(with: line.characterRange).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            return true
+        }
+        return (words, baselines, layout.usageBoundsForTextContainer.maxY)
+    }
+
     private func framed() -> BoardHarness {
         var model = MapModel(theme: ThemeSelection(id: "paper"))
         model.drawings = [

@@ -57,6 +57,14 @@ extension CanvasView {
         nodeTextEditor.commit(next: next)
     }
 
+    /// Ends whatever is being typed on the canvas (a node, a connection's
+    /// label, a drawing's words) and keeps it.
+    public func commitTyping() {
+        if isEditing { commitEditing() }
+        connectionLabelEditor.commit()
+        board.commitText()
+    }
+
     /// Re-positions the overlay at the editing node's current screen rect
     /// (camera or scene changed under it).
     public func syncEditingOverlay() {

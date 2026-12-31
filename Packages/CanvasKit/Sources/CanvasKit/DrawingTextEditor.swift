@@ -12,6 +12,8 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
     private var element: DrawElement?
     private var isNew = false
     private var view: DrawingTextView?
+    /// How much lower the drawn words start than TextKit would put them.
+    private var drop: CGFloat = 0
 
     var isEditing: Bool { elementID != nil }
 
@@ -35,7 +37,7 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
         view.isVerticallyResizable = false
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.widthTracksTextView = false
         view.string = element.text ?? ""
         view.setAccessibilityLabel("Text of \(DrawTool.title(of: element.kind))")
         self.view = view
@@ -111,6 +113,7 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
             view?.onCommit = nil
             view?.removeFromSuperview()
         } else {
+            growShape()
             syncPosition()
         }
     }
@@ -125,24 +128,56 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
             case .center: .center
             case .right: .right
             }
-        let font = SketchText.font(element.style, scale: canvas.camera.scale) as NSFont
+        let font = SketchText.font(element.style) as NSFont
+        // The drawn lines' own spacing, so the words do not move when done.
+        let metrics = SketchText.lineMetrics(element.style)
         let color =
             NSColor(cgColor: SketchRenderer.textColor(element, variant: variant)) ?? .labelColor
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
         ]
+        for _ in 0..<2 {
+            let typed = Self.lineMetrics(attributes)
+            let height =
+                (paragraph.minimumLineHeight > 0 ? paragraph.minimumLineHeight : typed.pitch)
+                + metrics.pitch - typed.pitch
+            paragraph.minimumLineHeight = height
+            paragraph.maximumLineHeight = height
+        }
+        drop = metrics.first - Self.lineMetrics(attributes).first
         view.typingAttributes = attributes
         view.insertionPointColor = color
         view.textStorage?.setAttributes(
             attributes, range: NSRange(location: 0, length: view.textStorage?.length ?? 0))
     }
 
+    /// The same two measures for TextKit, which adds a face's own leading
+    /// to the line height it is given.
+    private static func lineMetrics(
+        _ attributes: [NSAttributedString.Key: Any]
+    ) -> (pitch: CGFloat, first: CGFloat) {
+        let content = NSTextContentStorage()
+        let layout = NSTextLayoutManager()
+        layout.textContainer = NSTextContainer(size: CGSize(width: 1_000, height: 10_000))
+        content.addTextLayoutManager(layout)
+        content.attributedString = NSAttributedString(string: "x\nx", attributes: attributes)
+        var baselines: [CGFloat] = []
+        layout.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            for line in fragment.textLineFragments {
+                baselines.append(
+                    fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + line.glyphOrigin.y)
+            }
+            return true
+        }
+        guard baselines.count > 1 else { return (0, 0) }
+        return (baselines[1] - baselines[0], baselines[0])
+    }
+
     func syncPosition() {
         guard var shown = element, let view, let canvas = board?.canvas else { return }
         let camera = canvas.camera
-        if (view.font?.pointSize ?? 0) != CGFloat(shown.style.fontSize) * camera.scale { applyLook() }
         shown.text = view.string.isEmpty ? " " : view.string
-        if shown.kind == .text { SketchText.fit(&shown) }
+        SketchText.fit(&shown)
         var box = SketchText.box(for: shown)
         if shown.kind.isLinear {
             let center = board?.placedDrawing(shown.id)?.labelCenter ?? .zero
@@ -155,17 +190,43 @@ final class DrawingTextEditor: NSObject, NSTextViewDelegate {
             box.size.width += room
             if shown.style.align == .right { box.origin.x -= room }
         }
+        // The same slack the drawn words have on every side.
+        box = box.insetBy(dx: -SketchText.slack, dy: -2).offsetBy(dx: 0, dy: drop)
         // Typed where it will stand: turned about the shape's middle.
         let middle = CGPoint(x: box.midX, y: box.midY).applying(shown.turn)
         box.origin = CGPoint(x: middle.x - box.width / 2, y: middle.y - box.height / 2)
-        view.frameCenterRotation = 0
+        view.frameRotation = 0
         view.frame = CGRect(
             origin: camera.screenPoint(for: box.origin),
-            size: CGSize(width: box.width * camera.scale, height: box.height * camera.scale + 4))
-        view.frameCenterRotation = (shown.angle ?? 0) * 180 / .pi
+            size: CGSize(width: box.width * camera.scale, height: box.height * camera.scale))
+        // Laid out at full size and only shown at the camera's zoom, as the
+        // drawn words are: both break into the same lines.
+        view.setBoundsSize(box.size)
+        view.textContainer?.size = CGSize(width: box.width, height: .greatestFiniteMagnitude)
+        view.needsDisplay = true
+        guard let angle = shown.angle else { return }
+        // Turned about its own middle. `frameCenterRotation` would take that
+        // from the bounds, which are not the frame's size when zoomed.
+        view.frameRotation = angle * 180 / .pi
+        let now = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: canvas)
+        let wanted = camera.screenPoint(for: middle)
+        view.setFrameOrigin(
+            CGPoint(x: view.frame.origin.x + wanted.x - now.x, y: view.frame.origin.y + wanted.y - now.y))
     }
 
-    func textDidChange(_ notification: Notification) { syncPosition() }
+    /// The outline keeps up with the words: a shape takes the size it will
+    /// have once they are committed, and gives it back when they go.
+    private func growShape() {
+        guard var shown = element, let view, !isNew, shown.kind.isShape else { return }
+        shown.text = view.string
+        SketchText.fit(&shown)
+        board?.preview(shown)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        growShape()
+        syncPosition()
+    }
 
     func textDidEndEditing(_ notification: Notification) { commit() }
 }

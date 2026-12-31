@@ -99,7 +99,8 @@ targets:
         CFBundleName: Arbor
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSPrincipalClass: NSApplication
+        # Finishes what is being typed before AppKit reviews documents.
+        NSPrincipalClass: ArborApplication
         NSHighResolutionCapable: true
         # The asset catalog's icon set (AppIcon.appiconset).
         CFBundleIconName: AppIcon

@@ -203,6 +203,9 @@ final class MapDocument: NSDocument {
         // model is read, so a save or autosave never writes a note that
         // is one keystroke behind.
         flushOpenNoteEditors()
+        // The same for words on the canvas, but only when asked to save: a
+        // timed autosave must not end the typing.
+        if !isAutosavingSave { commitTyping() }
         let model = store.model
         // Every save (autosave included) ends the open typing session, so
         // further typing on the same node closes a fresh undo group and
@@ -260,6 +263,14 @@ final class MapDocument: NSDocument {
         for case let controller as DocumentWindowController in windowControllers {
             controller.flushNoteSurfaces()
         }
+    }
+
+    override func canClose(
+        withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        finishTyping()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
     }
 
     override func writeSafely(

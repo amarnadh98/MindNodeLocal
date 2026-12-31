@@ -9,7 +9,7 @@ public enum SketchText {
     /// Words are drawn this much wider than their box on each side, so a
     /// rounding error never drops one. Measuring has to allow the same, or a
     /// label that just fits is centred as if it had wrapped.
-    private static let slack: CGFloat = 1
+    public static let slack: CGFloat = 1
 
     public static func font(_ style: DrawStyle, scale: CGFloat = 1) -> CTFont {
         let size = CGFloat(style.fontSize) * scale
@@ -54,6 +54,18 @@ public enum SketchText {
         return CGSize(width: ceil(size.width) + 1, height: ceil(size.height))
     }
 
+    /// How far apart the baselines of a label's lines are, and how far the
+    /// first one is below the top of its text.
+    public static func lineMetrics(_ style: DrawStyle) -> (pitch: CGFloat, first: CGFloat) {
+        let setter = CTFramesetterCreateWithAttributedString(
+            attributed("x\nx", style: style, color: CGColor(gray: 0, alpha: 1)))
+        let height = CGFloat(style.fontSize) * 10
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: height, height: height), transform: nil)
+        var origins = [CGPoint](repeating: .zero, count: 2)
+        CTFrameGetLineOrigins(CTFramesetterCreateFrame(setter, CFRange(), path, nil), CFRange(), &origins)
+        return (origins[0].y - origins[1].y, height - origins[0].y)
+    }
+
     /// The box of a line's label: as wide as its words, up to a limit.
     public static func labelBox(_ text: String, style: DrawStyle, around center: CGPoint) -> CGRect {
         // Attached lines re-place on every drag frame; their words rarely change.
@@ -88,9 +100,30 @@ public enum SketchText {
         let area = SketchShape.textRect(element.kind, in: element.frame)
         let needed = size(text, style: element.style, width: area.width + slack * 2).height
         guard needed > area.height, area.height > 0 else { return }
-        let height = element.height * Double(needed / area.height)
+        // In proportion is always enough, but the margin around the words
+        // need not grow with them: look for the least height that does.
+        func holdsWords(_ height: Double) -> Bool {
+            var frame = element.frame
+            frame.size.height = height
+            return SketchShape.textRect(element.kind, in: frame).height >= needed
+        }
+        var (short, height) = (element.height, element.height * Double(needed / area.height))
+        while height - short > 0.1 {
+            let middle = (short + height) / 2
+            if holdsWords(middle) { height = middle } else { short = middle }
+        }
+        height = height.rounded(.up)
         element.y -= (height - element.height) / 2
         element.height = height
+    }
+
+    /// Whether the shape is only as tall as its words need.
+    public static func fills(_ element: DrawElement) -> Bool {
+        guard element.kind.isShape, element.kind != .frame, element.kind != .image,
+            let text = element.text, !text.isEmpty
+        else { return false }
+        let area = SketchShape.textRect(element.kind, in: element.frame)
+        return size(text, style: element.style, width: area.width + slack * 2).height > area.height - 2
     }
 
     /// Bare text from another app in the room our fonts need: its own box

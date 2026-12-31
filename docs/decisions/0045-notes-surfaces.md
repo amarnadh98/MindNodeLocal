@@ -64,10 +64,14 @@ styling while keeping plain Markdown as the stored format.
    session a fresh step. The committed text is never dropped on
    click-away.
    - **Save/quit flush.** `MapDocument.fileWrapper` (every save,
-     autosave included) and `applicationShouldTerminate` flush every
-     open note surface first: pending text is committed without ending
-     its session, so a write or a quit can never lose a keystroke and
-     the commit dirties the document so AppKit prompts.
+     autosave included), `MapDocument.canClose` and
+     `ArborApplication.terminate` flush every open note surface first
+     (AppKit reviews unsaved documents before it calls
+     `applicationShouldTerminate`, which is too late). Words being typed
+     on the canvas are committed at the same points, except by a timed
+     autosave, which would end the typing. Pending note text is committed
+     without ending its session, so a write or a quit can never lose a
+     keystroke and the commit dirties the document so AppKit prompts.
    - **A save is also an undo-step boundary** for an open note session
      (`closeEditSession()` after the flush). This is deliberate and
      unavoidable: `NSDocument`'s change-count tracking advances only

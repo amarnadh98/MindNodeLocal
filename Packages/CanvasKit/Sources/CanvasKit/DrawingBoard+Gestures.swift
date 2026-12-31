@@ -549,8 +549,6 @@ extension DrawingBoard {
     /// to be typed into, in the first free spot on that side.
     func addLinkedShape(from: DrawElement, side: CGPoint, arrow: DrawElement) {
         let reach: CGFloat = 90
-        let step = CGPoint(
-            x: side.x * (from.frame.width + reach), y: side.y * (from.frame.height + reach))
         var next = from
         next.id = UUID().uuidString
         next.seed = Int.random(in: 1..<1_000_000)
@@ -562,13 +560,18 @@ extension DrawingBoard {
             next.kind = .rectangle
             next.asset = nil
         }
-        next.translate(x: step.x, y: step.y)
+        // Only the first shape's words made it this tall; the new one has none.
+        if SketchText.fills(from) { next.height = min(next.height, Self.defaultSize(next.kind).height) }
+        next.translate(
+            x: side.x * (from.frame.width + reach),
+            y: from.frame.midY - next.frame.midY
+                + side.y * ((from.frame.height + next.frame.height) / 2 + reach))
         // What surrounds the shape is not in the way.
         let taken =
             elements.filter { $0.kind.holdsText && $0.kind != .frame && !$0.frame.contains(from.frame) }
             .map(\.frame) + [from.frame] + nodeFrames
         let across = CGPoint(
-            x: side.x == 0 ? from.frame.width + 40 : 0, y: side.y == 0 ? from.frame.height + 40 : 0)
+            x: side.x == 0 ? from.frame.width + 40 : 0, y: side.y == 0 ? next.frame.height + 40 : 0)
         for _ in 0..<50 where taken.contains(where: { $0.intersects(next.frame) }) {
             next.translate(x: across.x, y: across.y)
         }

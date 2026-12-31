@@ -165,7 +165,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
+	<string>ArborApplication</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
